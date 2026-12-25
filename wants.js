@@ -64,9 +64,9 @@ function buyCard(w) {
 
 function keptPart(L) {
   const done = L.wants.filter((w) => w.saved > 0).slice(-6).reverse(), total = C.notSpent(L), debt = C.firstDebt(L, App.today);
-  return part('Not spent', h('span', { class: 'figure' }, cash(total)), h('p', { class: 'sub' }, total ? 'This is only real if some of it moves. Send a part to savings while it still feels like a win.' : 'What you repair or let go adds up here.'),
+  return partAt('kept', 'Not spent', h('span', { class: 'figure' }, cash(total)), h('p', { class: 'sub' }, total ? 'This is only real if some of it moves. Send a part to savings while it still feels like a win.' : 'What you repair or let go adds up here.'),
     total > 0 && h('div', { class: 'line', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'alt', onclick: () => moveCard('What could move to savings?', 'kept') }, 'Move some to savings'),
-      debt && h('button', { type: 'button', class: 'alt', onclick: () => extraCard(debt) }, `Send some to the ${called(debt)}`)),
+      debt && h('button', { type: 'button', class: 'alt', onclick: () => extraCard(debt) }, `Send some to ${called(debt)}`)),
     done.length > 0 && h('ul', { class: 'rows', style: 'margin-top:10px' }, done.map((w) => row([h('span', { class: 'hand' }, w.name), h('span', { class: 'tag' }, w.status === 'fixed' ? 'repaired' : 'let go')], cash(w.saved)))));
 }
 function moveCard(title, kind) {
@@ -77,7 +77,7 @@ function moveCard(title, kind) {
 function sellPart(L) {
   const sold = C.sum(L.savings.filter((x) => x.kind === 'sold'), (x) => x.amount);
   const name = h('input', { type: 'text', id: 'sell', maxlength: 60, placeholder: 'Headphones, a winter coat', 'aria-label': 'Something you don’t use' });
-  return part('Sell what you don’t use', h('p', { class: 'sub' }, 'Anything untouched for two years. Marketplace and Kijiji cost nothing to list on, and the money goes straight to savings.'),
+  return partAt('sold', 'Sell what you don’t use', h('p', { class: 'sub' }, 'Anything untouched for two years. Marketplace and Kijiji cost nothing to list on, and the money goes straight to savings.'),
     h('ul', { class: 'rows' }, L.sell.map((x) => h('li', null, h('span', { class: 'hand' }, x.name), h('span', { class: 'line' }, h('button', { type: 'button', class: 'alt', onclick: () => soldCard(x) }, 'Sold'), h('button', { type: 'button', class: 'quiet', 'aria-label': `Remove ${x.name}`, onclick: () => change((X) => { X.sell = X.sell.filter((y) => y.id !== x.id); }) }, 'Remove')))), sold > 0 && row('Sold so far', cash(sold), 'sum')),
     form(() => { const t = name.value.trim(); if (t) change((X) => X.sell.push({ id: C.uid(), name: t })); }, h('div', { class: 'edit', style: 'grid-template-columns:minmax(0,1fr) auto;margin-top:10px' }, name, h('button', { class: 'alt' }, 'Add'))));
 }

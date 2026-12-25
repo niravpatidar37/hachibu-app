@@ -87,7 +87,7 @@ function lockIfLeft() {
 for (const e of ['pointerdown', 'keydown', 'wheel', 'touchmove']) window.addEventListener(e, () => { touched = Date.now(); }, { passive: true });
 setInterval(lockIfLeft, 10000);
 
-document.getElementById('settings').addEventListener('click', openSettings);
+document.getElementById('settings').addEventListener('click', () => openSettings());
 document.getElementById('name').addEventListener('click', nameCard);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
@@ -105,10 +105,20 @@ window.addEventListener('beforeunload', (e) => { if (NOTICES[App.status]) e.prev
 // The phone version runs without a connection. A newer version is switched to while nobody is
 // looking, and never over something half typed.
 if (!laptop && 'serviceWorker' in navigator) {
-  const running = !!navigator.serviceWorker.controller;
-  let newer = false, worker = null;
+  let running = !!navigator.serviceWorker.controller, newer = false, worker = null;
   navigator.serviceWorker.register('sw.js').then((r) => { worker = r; }).catch(() => { /* still works while there is a connection */ });
-  navigator.serviceWorker.addEventListener('controllerchange', () => { newer = running; });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { newer = running; running = true; }); // the very first one is this same version
+  // Asked for in Settings. True when a newer version is ready, one reload away. Fails without a connection.
+  App.findNewer = async () => {
+    const r = await navigator.serviceWorker.ready;
+    await r.update();
+    const coming = r.installing || r.waiting;
+    if (coming && !newer) await new Promise((done, failed) => {
+      navigator.serviceWorker.addEventListener('controllerchange', done, { once: true });
+      coming.addEventListener('statechange', () => { if (coming.state === 'redundant') failed(new Error('a file did not arrive whole')); });
+    });
+    return newer;
+  };
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) worker?.update().catch(() => { /* no connection right now */ });
     else if (newer && (!App.state() || App.state().started) && !App.code && !card.open && !App.draft?.amount) location.reload();

@@ -123,7 +123,7 @@ App.pages.setup = () => {
     h('div', { style: 'padding:0 6px 16px' }, eightParts(), h('p', { class: 'sub', style: 'margin-top:12px' }, 'Five minutes now, two minutes an evening after that. Everything here can be changed later. It stays on this device, behind a passcode you choose at the end.')),
     h('div', { class: 'line', style: 'padding:0 6px 14px;gap:0 8px' }, h('span', null, 'Have a ledger already?'), h('button', { type: 'button', class: 'quiet', onclick: () => file.click() }, 'Restore a copy'), file),
     part('How much money is coming in?', pay, h('div', { class: 'grid2', style: 'margin-top:20px' }, field('Yearly salary before tax', gross, 'Only used to work out what home a lender would agree to.'), field('Province or territory', prov, 'Price tags here leave out the tax. The app adds it back.'))),
-    part('What goes out every month, no matter what?', h('p', { class: 'sub' }, 'Your share, if you split them. Leave a line blank to skip it. A car loan or a card debt has its own place in the Ledger, where it counts itself down.'), bills, h('h3', { style: 'margin:24px 0 10px' }, 'Subscriptions'), subs),
+    part('What goes out every month, no matter what?', h('p', { class: 'sub' }, 'Your share, if you split them. Leave a line blank to skip it. A car loan or a card has its own place in the Ledger, where it counts itself down.'), bills, h('h3', { style: 'margin:24px 0 10px' }, 'Subscriptions'), subs),
     part('How much do you want to save?', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, pctOut), out,
       h('p', { class: 'sub small', style: 'margin-top:10px' }, '20% is the hachibu way: stop at eight parts out of ten. If that is not possible yet, start smaller and add a little each month.')),
     part('Where do you stand, and where are you going?', h('div', { class: 'grid2' },
@@ -135,7 +135,7 @@ App.pages.setup = () => {
 // ---------- settings ----------
 const TINTS = [['blue', 'Indigo'], ['plum', 'Aubergine'], ['clay', 'Persimmon'], ['grey', 'Sumi ink'], ['matcha', 'Matcha']];
 const tintOf = (id) => (TINTS.some(([x]) => x === id) ? id : TINTS[0][0]); // the green of older versions is gone
-async function openSettings() {
+async function openSettings(at) { // `at`: the heading to open it at
   const L = App.state(), S = L.settings;
   const raise = h('input', { type: 'checkbox', checked: true });
   const raiseRow = h('label', { class: 'tick', hidden: true }, raise, 'This is a raise. Keep my living costs where they are.');
@@ -161,13 +161,29 @@ async function openSettings() {
       }, 'Plan changed.');
     }, h('h2', null, 'Pay'), pay, raiseRow, field('Set aside from each cheque', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, out)), field('Province or territory', prov), h('button', { class: 'go' }, 'Save the plan')),
     h('h2', { style: 'margin-top:28px' }, 'Colours'), tint, theme,
+    h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'),
     lockPart(),
     h('h2', { style: 'margin-top:28px' }, 'Your data'), where,
     h('p', { class: 'sub small' }, copyOpensWith()),
     h('div', { class: 'line' }, h('button', { type: 'button', class: 'alt', onclick: download }, 'Download a copy'), h('button', { type: 'button', class: 'alt', onclick: () => file.click() }, 'Restore a copy'), file,
       h('button', { type: 'button', class: 'quiet', onclick: startOver }, 'Start over')),
-    h('p', { class: 'sub small' }, 'A tool for keeping your own books, not financial advice. Rules and limits were checked in December 2026.'),
-  ]);
+    h('h2', { style: 'margin-top:28px' }, 'New versions'), newerPart(),
+    h('p', { class: 'sub small', style: 'margin-top:28px' }, 'A tool for keeping your own books, not financial advice. Rules and limits were checked in December 2026.'),
+  ], !!at);
+  if (at) [...document.querySelectorAll('#card h2')].find((x) => x.textContent === at)?.scrollIntoView();
+}
+// The phone fetches new versions by itself. On the PC the pages are read from their folder each time.
+function newerPart() {
+  if (!App.findNewer) return h('p', { class: 'sub small' }, 'On this PC, a change in the code shows the next time you open Hachibu. Your phone gets it once it is published.');
+  let found = null;
+  const b = h('button', { type: 'button', class: 'alt', onclick: async () => {
+    if (found) { location.reload(); return; }
+    b.disabled = true; b.textContent = 'Looking…';
+    found = await App.findNewer().catch(() => null);
+    b.disabled = found === false;
+    b.textContent = found ? 'Open the new version' : found === false ? 'You have the newest version' : 'Couldn’t reach it. Try again';
+  } }, 'Look for a new version');
+  return h('div', { class: 'stack' }, h('p', { class: 'sub small' }, 'They arrive by themselves. Open Hachibu with internet and it fetches the new one, and the next time you open it, that is the one you see. Your ledger stays as you left it.'), b);
 }
 const copyOpensWith = () => (!App.store.lock ? 'A copy can be read by anyone who gets the file.'
   : App.store.lock.strong ? 'A copy is locked too. It opens with your passcode or your recovery code.'

@@ -4,11 +4,15 @@ A money ledger you write yourself, built around seven Japanese habits and the wa
 
 *Hachibu* means eight parts out of ten. In Okinawa people say *hara hachi bu* before a meal: eat until you are eight parts full, then stop. This does the same with a paycheque. Two parts are put away first, on payday, and you live on the other eight.
 
-| Today | The ledger | A loan | Goals |
-|---|---|---|---|
-| ![One number: what is left for today](pictures/today.png) | ![The month, written by hand](pictures/ledger.png) | ![A car loan, and what a little extra changes](pictures/loan.png) | ![A first home, worked out](pictures/goals.png) |
+| Today | The month | Debt |
+|---|---|---|
+| ![One number: what is left for today](pictures/today.png) | ![The month, written by hand](pictures/ledger.png) | ![What is owed in all, and the month it is gone](pictures/debt.png) |
 
-One number says what is left for today. Every expense is typed by hand, because that is what makes it feel like money. A loan counts itself down, and its daruma gets the second eye with the last payment.
+| Credit score | Car | Goals |
+|---|---|---|
+| ![Where the score stands and what lifts it](pictures/credit.png) | ![What the car costs, kind by kind](pictures/car.png) | ![A first home, worked out](pictures/goals.png) |
+
+One number says what is left for today. Every expense is typed by hand, because that is what makes it feel like money. A loan counts itself down, and its daruma gets the second eye with the last payment. Gas, oil changes and brakes have their own page, and so does what lifts a credit score.
 
 The person and the amounts in the pictures are made up.
 

@@ -2,18 +2,23 @@
 'use strict';
 
 App.pages.ledger = () => {
-  const L = App.state(), now = App.today.slice(0, 7);
+  const L = App.state(), tab = App.tab || 'month', page = { month: monthPage, debt: debtPage, credit: creditPage, car: carPage }[tab];
+  return h('div', null, h('nav', { class: 'index', 'aria-label': 'Parts of the ledger' }, TABS.map(([id, name]) => h('button', { type: 'button', id: 'tab-' + id, 'aria-current': tab === id && 'page', onclick: () => { App.tab = id; draw(); window.scrollTo(0, 0); } }, name))), page(L));
+};
+
+function monthPage(L) {
+  const now = App.today.slice(0, 7);
   const key = App.ledgerKey && App.ledgerKey <= now ? App.ledgerKey : now;
   const v = C.monthView(L, key, App.today);
   const first = L.started.slice(0, 7);
   const turn = (n) => () => { App.ledgerKey = C.shiftPeriod(key, n).key; draw(); };
-  return h('div', null,
+  return [
     h('div', { class: 'lead line', style: 'justify-content:space-between' }, h('h1', null, monthName(key)),
       h('div', { class: 'line' }, key > first && h('button', { type: 'button', class: 'alt', onclick: turn(-1) }, 'Earlier'), key < now && h('button', { type: 'button', class: 'alt', onclick: turn(1) }, 'Later'))),
     !L.months[key] ? h('section', { class: 'part' }, h('p', null, 'Nothing was written this month.')) : h('div', { class: 'two' },
       h('div', null, answersPart(L, v), wherePart(L, v), linesByDay(L, v)),
-      h('div', null, stepPart(L, v), key === now && debtsPart(L), key === now && billsPart(L), key === now && yearlyPart(L))));
-};
+      h('div', null, stepPart(L, v), key === now && billsPart(L), key === now && yearlyPart(L)))];
+}
 
 function answersPart(L, v) {
   const k = v.kaizen;
@@ -30,9 +35,9 @@ function answersPart(L, v) {
 
 function wherePart(L, v) {
   const leaks = C.leaks(L, v.key), top = v.byCat[0] ? v.byCat[0].total : 0;
-  if (!v.byCat.length) return part('Where it went', h('p', { class: 'sub' }, 'Every line you write is added up here by kind.'));
-  return part('Where it went',
-    h('ul', { class: 'rows' }, v.byCat.map((c) => h('li', { style: 'display:block' }, h('div', { style: 'display:flex;justify-content:space-between;gap:12px' }, h('span', null, c.name, h('span', { class: 'tag' }, count(c.count, 'time'))), cash(c.total)),
+  if (!v.byCat.length) return partAt('where', 'Where it went', h('p', { class: 'sub' }, 'Every line you write is added up here by kind.'));
+  return partAt('where', 'Where it went',
+    h('ul', { class: 'rows' }, v.byCat.map((c) => h('li', { style: 'display:block' }, h('div', { style: 'display:flex;justify-content:space-between;gap:12px' }, h('span', null, c.name, h('span', { class: 'tag' }, count(c.count, 'time')), c.id === 'car' && v.live && h('button', { type: 'button', class: 'quiet small', style: 'margin-inline-start:8px;min-height:0;padding:0', onclick: () => go('ledger', 'car') }, 'see each kind')), cash(c.total)),
       h('div', { class: 'bar', style: 'margin-top:6px;height:10px' }, h('i', { class: c.kind === 'want' ? 'want' : '', style: `width:${Math.max(1, c.total / top * 100)}%` }))))),
     leaks.total > 0 && h('p', { style: 'margin-top:16px' }, 'Going out quietly this month: ', h('span', { class: 'mark' }, cash(leaks.total)), ` on ${leaks.items.slice(0, 3).map((i) => i.name.toLowerCase()).join(', ')}. In a year that is `, cash(leaks.total * 12), '.'));
 }
@@ -68,8 +73,8 @@ function billsPart(L) {
   return partAt('bills', 'Bills every month', all.length ? h('ul', { class: 'rows' }, L.bills.map(line), loans.map(loan), row(loans.length ? 'This month' : 'A month', cash(C.r2(C.sum(all, (b) => b.amount))), 'sum')) : h('p', { class: 'sub' }, 'No bills yet.'),
     h('button', { type: 'button', class: 'alt', style: 'margin-top:12px', onclick: () => billCard(null) }, 'Add a bill'));
 }
-function billCard(b) {
-  const name = h('input', { type: 'text', maxlength: 40, value: b ? b.name : '' }), n = moneyBox(b ? b.amount : 0);
+function billCard(b, typed = {}) {
+  const name = h('input', { type: 'text', maxlength: 40, value: b ? b.name : typed.name || '' }), n = moneyBox(b ? b.amount : typed.amount || 0);
   let kind = b ? (b.kind === 'sub' ? (b.used === false ? 'idle' : 'sub') : 'bill') : 'bill';
   openCard(b ? b.name : 'Add a bill', form(() => {
     const a = n.read();
@@ -104,8 +109,8 @@ function yearlyCard() {
     change((X) => C.addYearly(X, { name: name.value.trim(), amount: a, due: due.value, every: 12 }, App.today), 'Jar added.');
   }, field('What it is', name), h('div', { class: 'grid2' }, field('What it costs', n), field('When it is due', due)), out, h('button', { class: 'go' }, 'Start the jar'))]);
 }
-function jarCard(y) {
-  const have = C.jar(App.state(), y, App.today.slice(0, 7)), n = moneyBox(y.amount);
+function jarCard(y, cost = y.amount) {
+  const have = C.jar(App.state(), y, App.today.slice(0, 7)), n = moneyBox(cost);
   openCard(y.name, [h('p', null, cash(have), ' in the jar of ', cash(y.amount), `, due ${monthName(y.due)}.`), form(() => {
     const a = n.read();
     if (a === null) return;

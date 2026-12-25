@@ -29,6 +29,7 @@ const count = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 const when = (d, o) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-CA', { timeZone: 'UTC', ...o });
 const day = (d) => (d === App.today ? 'today' : d === C.addDays(App.today, -1) ? 'yesterday' : when(d, { weekday: 'short', month: 'short', day: 'numeric' }));
 const shortDay = (d) => when(d, { month: 'short', day: 'numeric' });
+const fullDay = (d) => when(d, { month: 'long', day: 'numeric', year: d.slice(0, 4) === App.today.slice(0, 4) ? undefined : 'numeric' }); // the year only when it isn’t this one
 const monthName = (key, o) => when(key + '-01', o || { month: 'long', year: 'numeric' });
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
 
@@ -79,12 +80,9 @@ function range(props) {
 const panel = (id, title, ...kids) => h('details', { id }, h('summary', null, h('span', null, title)), h('div', { class: 'stack' }, kids));
 // A row of choices where exactly one is on. `pick` gets the value.
 function choices(options, value, pick, label) {
-  const row = h('div', { class: 'chips', role: 'radiogroup', 'aria-label': label });
-  for (const [v, text] of options) row.append(h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': String(v === value), onclick: (e) => {
-    for (const b of row.children) b.setAttribute('aria-checked', String(b === e.currentTarget));
-    row.value = v; if (pick) pick(v);
-  } }, text));
-  row.value = value;
+  const row = h('div', { class: 'chips', role: 'radiogroup', 'aria-label': label }, options.map(([v, text]) => h('button', { type: 'button', class: 'chip', role: 'radio', onclick: () => { row.set(v); if (pick) pick(v); } }, text)));
+  row.set = (v) => { row.value = v; options.forEach(([x], i) => row.children[i].setAttribute('aria-checked', String(x === v))); };
+  row.set(value);
   return row;
 }
 
@@ -142,9 +140,17 @@ function change(fn, said) {
   if (said) toast(said, () => App.store.mutate((L) => { for (const k of Object.keys(L)) delete L[k]; Object.assign(L, structuredClone(before)); }));
 }
 const PAGES = [['today', 'Today'], ['ledger', 'Ledger'], ['wants', 'Wants'], ['goals', 'Goals'], ['craft', 'Craft']];
+// The ledger has four parts, and each of these belongs to one of them. The rest is in the month.
+const TABS = [['month', 'Month'], ['debt', 'Debt'], ['credit', 'Credit'], ['car', 'Car']];
+const TAB_OF = { debts: 'debt', each: 'debt', years: 'debt', sooner: 'debt', rules: 'debt', credit: 'credit', plan: 'credit', cards: 'credit', also: 'credit', car: 'car', service: 'car', fuel: 'car' };
 function go(page, anchor) {
   const at = (x) => PAGES.findIndex(([id]) => id === x);
-  const move = () => { App.page = page; draw(); (anchor && document.getElementById(anchor) ? document.getElementById(anchor).scrollIntoView({ block: 'start' }) : window.scrollTo(0, 0)); };
+  const move = () => {
+    if (page === 'ledger') Object.assign(App, { tab: TAB_OF[anchor] || 'month', ledgerKey: null });
+    App.page = page; draw(); window.scrollTo(0, 0);
+    const el = anchor && document.getElementById(anchor);
+    if (el && el.getBoundingClientRect().top > innerHeight * 0.4) el.scrollIntoView({ block: 'start' }); // what is in sight already stays where it is
+  };
   document.documentElement.style.setProperty('--way', at(page) < at(App.page) ? -1 : 1);
   if (!document.startViewTransition || document.hidden || page === App.page) return move();
   const t = document.startViewTransition(move);

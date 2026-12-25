@@ -26,7 +26,7 @@
 
     const fill = (doc) => {
       const blank = Core.newLedger();
-      return { ...blank, ...doc, settings: { ...blank.settings, ...doc.settings }, invest: { ...blank.invest, ...doc.invest }, craft: { ...blank.craft, ...doc.craft }, goal: { ...blank.goal, ...doc.goal }, home: { ...blank.home, ...doc.home } };
+      return { ...blank, ...doc, settings: { ...blank.settings, ...doc.settings }, invest: { ...blank.invest, ...doc.invest }, craft: { ...blank.craft, ...doc.craft }, goal: { ...blank.goal, ...doc.goal }, home: { ...blank.home, ...doc.home }, car: { ...blank.car, ...doc.car }, credit: { ...blank.credit, ...doc.credit, reports: { ...blank.credit.reports, ...doc.credit?.reports } } };
     };
     const unscramble = (doc) => (!doc.box ? doc : key && Vault.open(doc, key).then(JSON.parse, () => null));
 

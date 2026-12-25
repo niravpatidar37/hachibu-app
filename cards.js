@@ -9,10 +9,26 @@ function otherCard() {
     item('Money came in', 'Tax refund, benefit, bonus, gift, side work', moneyInCard),
     item('I got money back', 'A return, a refund, a friend paid their share', returnCard),
     C.openDebts(L, App.today).length > 0 && item('I sent something extra to a loan', 'On top of the regular payment', () => extraCard(C.firstDebt(L, App.today))),
+    item('Something for the car', 'Gas, an oil change, brakes, tires, a repair', () => carCard()),
     item('An emergency', 'Pay it from savings, so the month survives', emergencyCard),
     L.lean ? item('I’m earning again', 'Bring back paydays and the plan', leanCard) : item('I lost income, or I’m on leave', 'Layoff, parental leave, illness, studies', leanCard),
     item('My pay changed', 'A raise, a new job, different paydays', () => openSettings()),
     item('A cost that comes once a year', 'Winter tires, gifts, a flight home', yearlyCard)));
+}
+
+// Every part of the app and where it lives, so nothing has to be searched for.
+const WHERE = [
+  ['Every day', [['What is left for today', () => go('today')], ['Write down what you spent', () => go('today', 'write')], ['The next thing to do', () => go('today', 'next')], ['Money in, a refund, an emergency, lost income', otherCard], ['The month as a stamp card', () => go('today', 'stamps')], ['The seven habits', () => go('today', 'habits')]]],
+  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['Bills and subscriptions', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
+  ['Debt', [['What you owe', () => go('ledger', 'debts')], ['What each payment does', () => go('ledger', 'each')], ['Every payment to the last one', () => go('ledger', 'years')], ['Four Japanese ways to be done sooner', () => go('ledger', 'sooner')], ['Before you send extra', () => go('ledger', 'rules')]]],
+  ['Credit score', [['Where it stands', () => go('ledger', 'credit')], ['The plan to lift it', () => go('ledger', 'plan')], ['Your cards', () => go('ledger', 'cards')], ['What else can help', () => go('ledger', 'also')]]],
+  ['Car', [['Gas, oil, brakes: each on its own', () => go('ledger', 'car')], ['What it needs next', () => go('ledger', 'service')], ['How much gas it uses', () => go('ledger', 'fuel')], ['Write a car cost', () => carCard()]]],
+  ['Before you buy', [['Repair it, wait, or let it go', () => go('wants')], ['What you didn’t spend', () => go('wants', 'kept')], ['Sell what you don’t use', () => go('wants', 'sold')]]],
+  ['Goals', [['A first home', () => go('goals', 'home')], ['Stop working', () => go('goals', 'free')], ['Where the next dollar goes', () => go('goals', 'order')], ['Understand it before you invest', () => go('goals', 'shoshin')], ['When markets fall', () => go('goals', 'gaman')], ['Your craft, and a raise', () => go('craft')]]],
+  ['Your ledger', [['Pay, raise, percent to save', () => openSettings()], ['Colours and dark mode', () => openSettings('Colours')], ['Passcode', () => openSettings('Passcode')], ['Save or restore a copy', () => openSettings('Your data')], ['How new versions arrive', () => openSettings('New versions')], ['What Hachibu means', nameCard]]],
+];
+function whereCard() {
+  openCard('Where is everything?', WHERE.map(([title, list]) => h('div', null, h('h2', { style: 'margin-bottom:8px' }, title), h('div', { class: 'chips' }, list.map(([text, f]) => h('button', { type: 'button', class: 'chip', onclick: () => { closeCard(); f(); } }, text))))), true);
 }
 
 const KINDS = [['tax', 'Tax refund', 1], ['benefit', 'Benefit', 0.2], ['bonus', 'Bonus', 1], ['gift', 'Gift', 1], ['side', 'Side work', 1], ['other', 'Something else', 0.2]];
@@ -28,6 +44,8 @@ function moneyInCard() {
     if (a === null || b === null || b > a) { aside.input.classList.toggle('bad', b > a); return; }
     closeCard();
     change((L) => C.moneyIn(L, { kind, amount: a, aside: b }, App.today), b === a ? `${cashText(b)} set aside.` : `${cashText(b)} set aside, ${cashText(a - b)} added to this month.`);
+    const on = b > 0 && C.sendOn(App.state(), b, App.today);
+    if (on) extraCard(on.debt, on.amount, 'savings', `It is in your savings now. At ${on.debt.rate}% interest, it does more on ${called(on.debt)}.`);
   }, choices(KINDS, kind, (v) => { kind = v; fill(); }, 'What it was'), field('How much', n), asideField, h('button', { class: 'go' }, 'Write it down')));
 }
 
@@ -48,7 +66,8 @@ function emergencyCard() {
     const a = n.read();
     if (a === null) return;
     closeCard();
-    change((L) => C.fromSavings(L, { amount: a, note: note.value.trim() || 'Emergency', cat: 'unexpected' }, App.today), `${cashText(a)} paid from savings.`);
+    const kind = C.carKind(note.value);
+    change((L) => C.fromSavings(L, { amount: a, note: note.value.trim() || 'Emergency', ...(kind ? { cat: 'car', car: kind } : { cat: 'unexpected' }) }, App.today), `${cashText(a)} paid from savings.`);
   }, field('How much', n), field('What for', note), h('button', { class: 'go' }, 'Pay it from savings'))]);
 }
 

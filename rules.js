@@ -227,6 +227,25 @@ function paymentsSaved(balance, now, rate, pay, more, gaps) {
   return slowCount - fastCount;
 }
 
-return { whole, nearest, withTax, moveFirst, dayShare, jarShare, premium, interest, leftAfter, interestSaved, paymentsSaved };
+// What to pay on a card so that it ends up under a share of its limit, in whole dollars. Credit
+// scores look at that share.
+//@ ensures \result <= owed
+// Pay this, and the card is under the line, or empty.
+//@ ensures \result === owed || 100 * owed < pct * limit + 100 * \result
+// A dollar less would not do it.
+//@ ensures \result === 0 || pct * limit + 100 * \result <= 100 * owed + 10000
+function payUnder(owed, limit, pct) {
+  //@ type owed nat
+  //@ type limit nat
+  //@ type pct nat
+  //@ type \result nat
+  const line = pct * limit;
+  const over = 100 * owed < line ? 0 : 100 * owed - line;
+  const dollars = whole(over, 10000);
+  const pay = 100 * owed < line ? 0 : (dollars + 1) * 100;
+  return pay < owed ? pay : owed;
+}
+
+return { whole, nearest, withTax, moveFirst, dayShare, jarShare, premium, interest, leftAfter, interestSaved, paymentsSaved, payUnder };
 })();
 if (typeof module === 'object' && module.exports) module.exports = Rules;

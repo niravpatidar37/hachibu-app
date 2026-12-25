@@ -57,6 +57,7 @@
   p { text-wrap: pretty; }
   button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
+  a { color: var(--print); font-weight: 500; text-decoration-color: color-mix(in oklab, currentColor, transparent 60%); text-underline-offset: 4px; &:hover { text-decoration-color: currentColor; } }
   :focus-visible { outline: 3px solid var(--pen); outline-offset: 2px; }
   #sheet:focus { outline: none; }
   [hidden] { display: none !important; }
@@ -152,7 +153,7 @@
   textarea { min-height: 96px; line-height: 1.7; resize: vertical; field-sizing: content; }
   ::placeholder { color: var(--ink-2); opacity: .95; }
   .cash { display: flex; align-items: center; gap: 8px; & > i { font-style: normal; color: var(--ink-2); } }
-  .pair { display: flex; justify-content: space-between; gap: 12px; .field > &:first-child { display: flex; } }
+  .pair { display: flex; justify-content: space-between; gap: 12px; & > button { flex: none; } .field > &:first-child { display: flex; } }
   /* a thick track with a gap around a slim handle, so the value is readable at a glance */
   input[type="range"] { --at: .5; --x: calc(2.5px + (100% - 5px) * var(--at)); --track: linear-gradient(to right, var(--print) calc(var(--x) - 8px), transparent 0 calc(var(--x) + 8px), var(--rule) 0);
     appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; border-radius: 12px;
@@ -236,10 +237,35 @@
   .ways > li { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 14px; padding-block: 14px; &:not(:last-child) { border-block-end: 1px solid var(--rule); } & p { margin-top: 2px; } & .stamp { margin-top: 2px; } & .quiet { margin-inline-start: -6px; text-align: start; } }
   details .rows > li, details .ways > li { border-color: var(--rule); }
 
+  /* the four parts of the ledger, like index tabs along the edge of a notebook */
+  .index { display: flex; gap: 4px; max-width: 520px; margin-bottom: 16px; padding: 4px; border-radius: 18px; background: var(--rule);
+    & button { flex: 1; min-height: 46px; padding: 8px 6px; border: 0; border-radius: 14px; background: none; font-weight: 500; color: var(--ink-2); &:hover { color: var(--ink); }
+      &[aria-current] { background: var(--sheet); color: var(--ink); font-weight: 700; } } }
+  .facts { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 8px 16px; margin-top: 16px;
+    & b { display: block; font: 600 1.25rem/1.3 var(--hand); color: var(--pen); } & small { display: block; color: var(--ink-2); font-size: .875rem; line-height: 1.3; } }
+  .lines { width: 100%; border-collapse: collapse; font-size: .9375rem;
+    & th { padding: 2px 0 6px; font-size: .8125rem; font-weight: 500; color: var(--ink-2); text-align: end; }
+    & td { padding: 7px 0; border-block-start: 1px solid var(--rule); font-family: var(--hand); color: var(--pen); text-align: end; white-space: nowrap; }
+    & :is(th, td):first-child { font-family: var(--sans); color: var(--ink); text-align: start; } }
+  summary { & .year { display: grid; } & small { display: block; font-weight: 400; font-size: .875rem; color: var(--ink-2); } & .end { margin-inline-start: auto; text-align: end; } }
+  .plain > li { padding-block: 9px; &:not(:last-child) { border-block-end: 1px solid var(--rule); } }
+
+  /* the credit score, from 300 to 900, and how much of a card is in use */
+  .scale { position: relative; height: 50px; margin-block: 6px 14px;
+    & i { position: absolute; top: 8px; height: 14px; border-radius: 5px; background: var(--rule); &.on { background: var(--need); } }
+    & b { position: absolute; top: 0; width: 5px; height: 30px; margin-inline-start: -2.5px; border-radius: 3px; background: var(--stamp); box-shadow: 0 0 0 2.5px var(--sheet); }
+    & small { position: absolute; bottom: 0; left: 0; font-size: .8125rem; color: var(--ink-2); &:last-child { left: auto; right: 0; } } }
+  .meter { position: relative; display: block; height: 14px; margin-block: 4px; border-radius: 999px; background: var(--well);
+    & i { display: block; height: 100%; min-width: 6px; border-radius: inherit; background: var(--need); &.want { background: var(--want); } }
+    & b { position: absolute; left: 30%; top: -4px; bottom: -4px; width: 2.5px; border-radius: 2px; background: var(--ink); } }
+  .debts button:hover .meter { background: var(--rule); }
+
   /* bars, steps, charts */
-  .bar { height: 14px; border-radius: 999px; background: var(--well); overflow: hidden; display: flex; & > i { display: block; background: var(--need); } & > .want { background: var(--want); } }
+  .bar { height: 14px; border-radius: 999px; background: var(--well); overflow: hidden; display: flex; & > i { display: block; background: var(--need); } & > .want { background: var(--want); } & > .fixed { background: var(--print); } }
+  .rows button.row.kind { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; gap: 6px; & .pair { align-items: baseline; } & .bar { height: 10px; } }
   .steps { display: flex; align-items: flex-end; gap: 6px; min-height: 128px; padding-top: 28px;
     & > div { flex: 1; max-width: 84px; text-align: center; font-size: .8125rem; color: var(--ink-2); & i { display: block; background: var(--need); border-radius: 10px 10px 4px 4px; min-height: 4px; margin-block: 4px; } } }
+  .two-tone > div { & i { margin-block: 4px 0; border-radius: 10px 10px 0 0; } & .fixed { margin-block: 2px 4px; border-radius: 0 0 4px 4px; background: var(--print); } }
   .chart { width: 100%; height: auto; display: block; overflow: visible; & text { font: 500 13px var(--sans); fill: var(--ink-2); } & .hand { font: 600 17px var(--hand); fill: var(--pen); } }
   @container (max-width: 420px) { .chart { & text { font-size: 23px; } & .hand { font-size: 29px; } } }
   .figure { font-size: clamp(2.5rem, 11cqi, 3.75rem); line-height: 1.05; font-family: var(--hand); font-weight: 600; color: var(--pen); display: block; margin-block: 2px 14px; & i { font: 500 .5em var(--sans); color: var(--ink-2); } }
@@ -247,7 +273,10 @@
     & > li { counter-increment: n; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 12px; padding-block: 16px; &:not(:last-child) { border-block-end: 1px solid var(--rule); }
       &::before { content: counter(n); font: 600 1.75rem/1.1 var(--hand); color: var(--pen); }
       &.done::before { content: "済"; color: var(--stamp); }
-      & > div > * + * { margin-top: 8px; } } }
+      & > div > * + * { margin-top: 8px; } }
+    & > .next { margin-inline: -16px; padding-inline: 16px; border: 0; border-radius: 20px; &::before { color: inherit; } }
+    &.plain > li { grid-template-columns: minmax(0, 1fr); &::before { content: none; } } }
+  .inset form > * + * { margin-top: 14px; }
   .inset { margin-top: 18px; padding: 16px 18px 18px; border-radius: 18px; background: var(--well); }
   .folds { margin-top: 14px; }
   details { border-radius: 16px; background: var(--well); interpolate-size: allow-keywords;
@@ -297,6 +326,7 @@
     /* On a phone the number comes first, then the one thing to do, then writing. */
     .home { & > div { display: contents; } & .part + .part { margin-top: 0; } & .hero { order: -3; } & #next { order: -2; } & #habits { order: 1; } }
     .top { grid-template-columns: 1fr auto; padding-inline: 16px; }
+    .index { max-width: none; }
     #sheet { padding-inline: 10px; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
     #tabs { position: fixed; inset: auto 10px calc(10px + env(safe-area-inset-bottom)); z-index: 5; justify-content: space-between; box-shadow: 0 8px 30px color-mix(in oklab, var(--shade) 22%, transparent); & button { flex: 1; min-height: 50px; padding: 8px 4px; font-size: .9375rem; } }
     .part { border-radius: 24px; padding: 20px 18px 22px; }

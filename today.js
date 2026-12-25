@@ -6,8 +6,20 @@ App.pages.today = () => {
   const v = C.monthView(L, App.today.slice(0, 7), App.today);
   return h('div', { class: 'two home' },
     h('div', null, nowPart(L, v), writePart(L, v), linesPart(L), habitsPart(L)),
-    h('div', null, nextPart(L, v), monthPart(L, v), seasonPart(L)));
+    h('div', null, nextPart(L, v), glancePart(L), monthPart(L, v), seasonPart(L)));
 };
+
+// ---------- debt, credit and the car, one line each ----------
+function glancePart(L) {
+  const v = C.debtsView(L, App.today), s_ = C.creditView(L, App.today), now = C.carView(L, App.today).now, item = C.serviceBook(L, App.today)[0];
+  const line = (name, text, right, anchor) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => go('ledger', anchor) }, h('span', null, h('b', null, name), h('span', { class: 'sub small', style: 'display:block' }, text)), right));
+  const start = (text) => h('span', { class: 'sub' }, text);
+  return partAt('glance', 'At a glance', h('ul', { class: 'rows' },
+    v.list.length ? line('Debt', v.end ? `gone by ${monthName(v.end.slice(0, 7))}` : v.rest ? `gone by ${monthName(v.rest.slice(0, 7))}, except ${v.stuck.map(called).join(' and ')}` : 'no last day yet', cash(round(v.total)), 'debts') : line('Debt', L.debts.some((d) => d.done) ? 'all of it is paid' : 'a car loan counts itself down here', start(L.debts.length ? 'none' : 'add it'), 'debts'),
+    s_.score ? line('Credit score', s_.now ? `next: ${PLAN[s_.now.id][0].toLowerCase()}${PLAN[s_.now.id].slice(1)}` : s_.score.band.toLowerCase(), h('span', { class: 'amt' }, s_.score.last), 'credit') : line('Credit score', 'what lifts it, soonest first', start('write it'), 'credit'),
+    line('Car', item && item.state !== 'unknown' && item.state !== 'ok' ? `${item.name.toLowerCase()}: ${item.state === 'due' ? 'due now' : 'soon'}` : 'gas, oil, brakes, this month', now && now.total ? cash(round(now.total)) : start('start'), 'car')),
+    h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'));
+}
 
 // ---------- the number ----------
 function nowPart(L, v) {
@@ -58,24 +70,34 @@ function bowl(v) {
 }
 
 // ---------- write it down ----------
-const blankDraft = () => ({ amount: '', note: '', cat: null, picked: false, date: App.today });
+const blankDraft = () => ({ amount: '', note: '', cat: null, picked: false, date: App.today, car: null, carPicked: false, asIs: null });
 function writePart(L) {
   const d = App.draft || (App.draft = blankDraft());
   const oops = h('p', { class: 'oops', role: 'alert' });
-  const boxes = digitBoxes(d.amount, (x) => { d.amount = x; oops.textContent = ''; }, 'How much, in dollars');
+  const boxes = digitBoxes(d.amount, (x) => { d.amount = x; oops.textContent = ''; ask.look(); }, 'How much, in dollars');
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kind of spending' });
-  const paint = () => { for (const b of chips.children) b.setAttribute('aria-pressed', String(b.value === d.cat)); };
-  for (const c of C.CATS.filter((x) => x.id !== 'forgotten' && x.id !== 'debt')) chips.append(h('button', { type: 'button', class: 'chip', value: c.id, onclick: () => { d.cat = c.id; d.picked = true; oops.textContent = ''; paint(); } }, c.name));
+  const more = carFields(d, false, (x) => { Object.assign(d, x); if ('car' in x) { d.carPicked = true; ask.look(); } oops.textContent = ''; });
+  const ask = countedAsk(d, () => ({ note: d.note, amount: C.parseAmount(d.amount), date: d.date, car: d.cat === 'car' ? d.car : null }), () => { App.draft = blankDraft(); draw(); });
+  const paint = () => {
+    for (const b of chips.children) b.setAttribute('aria-pressed', String(b.value === d.cat));
+    more.hidden = d.cat !== 'car';
+    if (d.cat === 'car' && !d.carPicked) { d.car = C.carKind(d.note) || (d.note.trim() ? null : 'gas'); more.pick(d.car); } // a note it can’t place gets no kind, so nothing is filed as gas by mistake
+  };
+  for (const c of C.CATS.filter((x) => x.id !== 'forgotten' && x.id !== 'debt')) chips.append(h('button', { type: 'button', class: 'chip', value: c.id, onclick: () => { d.cat = c.id; d.picked = true; oops.textContent = ''; paint(); ask.look(); } }, c.name));
   const note = h('input', { type: 'text', id: 'note', maxlength: 80, autocomplete: 'off', placeholder: 'What was it for?', 'aria-label': 'What was it for?', value: d.note, oninput: () => {
     d.note = note.value;
-    if (!d.picked) { d.cat = C.guessCat(d.note, App.state()); paint(); }
+    if (!d.picked) d.cat = C.guessCat(d.note, App.state());
+    paint(); ask.look();
   } });
   paint();
   const submit = () => {
     const n = C.parseAmount(d.amount);
     if (n === null) { oops.textContent = 'Write the amount first.'; boxes.input.focus(); return; }
+    if (!ask.look()) { ask.show(); return; }
     if (!d.cat) { oops.textContent = 'Pick what kind of spending it was.'; return; }
-    const e = { id: C.uid(), date: d.date, amount: n, note: d.note.trim(), cat: d.cat };
+    const about = d.cat === 'car' ? more.read(d.date, n) : {};
+    if (!about) return;
+    const e = { id: C.uid(), date: d.date, amount: n, note: d.note.trim(), cat: d.cat, ...about };
     App.draft = blankDraft();
     App.echo = e;
     App.refocus = window.matchMedia('(min-width: 821px)').matches;
@@ -83,15 +105,38 @@ function writePart(L) {
     change((X) => X.entries.push(e));
   };
   const nothing = d.date === App.today && !C.isWritten(L, App.today);
-  return part(d.date === App.today ? 'Write it down' : `Write it down for ${day(d.date)}`,
+  return partAt('write', d.date === App.today ? 'Write it down' : `Write it down for ${day(d.date)}`,
     form(submit, h('div', { class: 'stack' },
       h('div', { class: 'line', style: 'gap:14px 24px' }, boxes, h('div', { style: 'flex:1 1 200px' }, note)),
-      chips, oops,
+      ask, chips, more, oops,
       h('div', { class: 'line' }, h('button', { class: 'go' }, 'Write it down'),
         nothing && h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today) }, 'I spent nothing today'),
         d.date !== App.today && h('button', { type: 'button', class: 'alt', onclick: () => { App.draft = blankDraft(); draw(); } }, 'Back to today'),
         h('button', { type: 'button', class: 'quiet', onclick: otherCard }, 'Something else happened')))),
     echoLine(L));
+}
+// Loans, bills and jars count by themselves. When one of those payments is typed by hand, this asks
+// before it is written, so nothing counts twice. `line` remembers the note that is to be written anyway.
+function countedAsk(line, read, clear) {
+  const el = h('div', { class: 'inset stack', role: 'status' }), b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text);
+  const say = (text, ...buttons) => [h('p', null, text), h('div', { class: 'line' }, buttons)];
+  const answer = (x, { note, amount }) => {
+    const L = App.state(), d = L.debts.find((y) => y.id === x.id), jar = L.yearly.find((y) => y.id === x.id), then = (f) => () => { clear(); f(); }, nothing = then(() => toast('Nothing to write, then.'));
+    const anyway = (text) => b('quiet', text, () => { line.asIs = note; el.look(); });
+    if (x.by === 'loan') return say(`The regular payments on ${called(d)} count by themselves, with your bills. Was this one of them?`, b('go', 'Yes, it’s counted', nothing), b('alt', 'No, something extra', then(() => extraCard(d, amount))), anyway('Something else'));
+    if (x.by === 'card') return say('Paying a card isn’t new spending when you wrote down what you bought with it.', b('go', `I paid ${called(d)}`, then(() => extraCard(d, amount, 'written'))), anyway('Something else'));
+    if (x.by === 'debt') return say(`You owe ${called(d)} ${cashText(C.owed(d, App.today))}. Does this come off it?`, b('go', 'Yes, take it off', then(() => extraCard(d, amount))), anyway('Something else'));
+    if (x.by === 'bill') return say(`${x.name} is in your bills, so it’s counted already.`, b('go', 'Nothing to write', nothing), anyway('This is on top of it'));
+    if (x.by === 'jar') return say(`${x.name} has its own jar, with ${cashText(C.jar(L, jar, App.today.slice(0, 7)))} in it.`, b('go', 'Pay it from the jar', then(() => jarCard(jar, amount))), anyway('Something else'));
+    if (x.kind === 'loan') return say('Write a loan down once, and its payments count by themselves, down to the last one.', b('go', 'Write the loan down', then(() => debtForm(null, 'loan'))), anyway('Just write this line'));
+    if (x.kind === 'card') return say('Paying a card isn’t new spending if you write down what you buy with it. Write the card itself down once, and you see it shrink.', b('go', 'Write the card down', then(() => debtForm(null, 'card'))), anyway('Just write this line'));
+    return say('A lease comes back every month, so it belongs with your bills. Written there once, it counts by itself.', b('go', 'Add it to my bills', then(() => billCard(null, { name: note.trim(), amount }))), anyway('Just write this line'));
+  };
+  el.look = () => { const now = read(), x = line.asIs === now.note ? null : C.counted(App.state(), now.note, now.amount, now.date, now.car); el.hidden = !x; if (x) put(el, ...answer(x, now)); return !x; };
+  // Asked again on the way to being written: bring it into view, it may be above what the thumb was on.
+  el.show = () => { el.scrollIntoView({ block: 'center' }); el.querySelector('button').focus({ preventScroll: true }); };
+  el.look();
+  return el;
 }
 const quietDay = (d) => { App.fresh = d; change((L) => { if (!L.quiet.includes(d)) L.quiet.push(d); }, `${cap(day(d))}: nothing spent.`); };
 
@@ -99,14 +144,15 @@ function echoLine(L) {
   const e = App.echo;
   if (!e || !L.entries.some((x) => x.id === e.id)) return null;
   const c = C.catOf(e.cat);
+  if (e.cat === 'car') return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), ` for ${C.carOf(L, e.car).name.toLowerCase()}. The car this month: `, h('span', { class: 'mark' }, cash(C.carMonth(L, App.today.slice(0, 7)).total)), '.');
   const r = C.echo(L, e.cat, App.today);
   if (c.kind === 'need' || r.count < 2) return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), e.note && [' for ', h('span', { class: 'hand' }, e.note)], '.');
   return h('p', { class: 'echo' }, `${c.name}, last 7 days: `, h('span', { class: 'mark' }, cash(r.total)), ` in ${r.count} goes. A year like this is `, cash(r.yearly), '.');
 }
 
 function entryRow(e) {
-  const from = e.src === 'savings' ? 'from savings' : e.src === 'jar' ? 'from its jar' : e.amount < 0 ? 'money back' : C.catOf(e.cat).name;
-  return h('li', null, h('button', { type: 'button', class: 'row', onclick: () => editEntry(e) }, h('span', null, h('span', { class: 'hand' }, e.note || C.catOf(e.cat).name), h('span', { class: 'tag' }, from)), cash(e.amount)));
+  const kind = e.cat === 'car' ? C.carOf(App.state(), e.car).name : C.catOf(e.cat).name, from = e.src === 'savings' ? 'from savings' : e.src === 'jar' ? 'from its jar' : e.amount < 0 ? 'money back' : e.cat === 'car' && e.note && e.note !== kind ? `car, ${kind.toLowerCase()}` : e.cat === 'car' ? 'car' : kind;
+  return h('li', null, h('button', { type: 'button', class: 'row', onclick: () => editEntry(e) }, h('span', null, h('span', { class: 'hand' }, e.note || kind), h('span', { class: 'tag' }, from)), cash(e.amount)));
 }
 function linesPart(L) {
   const list = L.entries.filter((e) => e.date === App.today);
@@ -118,7 +164,8 @@ function editEntry(e) {
   const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount' });
   const note = h('input', { type: 'text', value: e.note, maxlength: 80 });
   const date = h('input', { type: 'date', value: e.date, max: App.today });
-  const cat = h('select', null, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));
+  const more = carFields({ ...e, car: e.car || C.carKind(e.note) || 'other' }), cat = h('select', { onchange: () => { more.hidden = cat.value !== 'car'; } }, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));
+  more.hidden = e.cat !== 'car';
   const back = h('input', { type: 'checkbox', checked: e.amount < 0 });
   const remove = h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((L) => C.removeEntry(L, e.id), 'Line removed.'); } }, 'Remove this line');
   if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), '. Removing it puts it back on the loan.'), remove]);
@@ -126,9 +173,11 @@ function editEntry(e) {
   openCard('Change this line', form(() => {
     const n = amount.read();
     if (n === null || !date.value || date.value > App.today) return;
+    const about = cat.value === 'car' ? more.read(date.value, n) : { car: undefined, km: undefined, litres: undefined };
+    if (!about) return;
     closeCard();
-    change((L) => Object.assign(L.entries.find((x) => x.id === e.id), { amount: back.checked ? -n : n, note: note.value.trim(), date: date.value, cat: cat.value }), 'Line changed.');
-  }, field('Amount', amount), field('What it was for', note), field('Kind', cat), field('Date', date),
+    change((L) => Object.assign(L.entries.find((x) => x.id === e.id), { amount: back.checked ? -n : n, note: note.value.trim(), date: date.value, cat: cat.value, ...about }), 'Line changed.');
+  }, field('Amount', amount), field('What it was for', note), field('Kind', cat), more, field('Date', date),
     h('label', { class: 'tick' }, back, 'This is money I got back'),
     h('div', { class: 'line' }, h('button', { class: 'go' }, 'Save the change'), remove)));
 }
@@ -163,6 +212,25 @@ function nextPart(L, v) {
         h('div', { style: 'flex:1 1 140px' }, n), go_('Write one line', () => { const x = n.read(); if (x) change((X) => C.catchUp(X, x, App.today), 'Caught up.'); }), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.catchUp(X, 0, App.today), 'Starting fresh from today.') }, 'Start fresh'));
     }
     case 'yesterday': return box('Yesterday is blank', 'Do you remember what went out?', go_('Write it now', () => { App.draft = { ...blankDraft(), date: step.date }; App.refocus = true; draw(); }), alt('I spent nothing', () => quietDay(step.date)));
+    case 'statement': {
+      const x = step.card, n = moneyBox(x.owed, { 'aria-label': `What is on the ${x.name}` });
+      return box(`What is on ${called(x)} now?`, `Its statement closes on ${shortDay(x.statement)}, and the balance on it is usually the one that gets reported. Look in your bank’s app.`,
+        h('div', { style: 'flex:1 1 140px' }, n), go_('Write it', () => { const a = n.read(true); if (a !== null) change((X) => C.cardBalance(X, x.id, a, App.today), `${x.name}: ${cashText(a)}.`); }), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.skipStatement(X, x.id, x.statement), 'Not this month.') }, 'Not this month'));
+    }
+    case 'under': {
+      const x = step.card;
+      return box(['Pay ', cash(x.pay), ` on ${called(x)} before ${shortDay(x.statement)}`], `It is at ${x.used}% of its limit. Under ${C.UNDER}% on the day it gets reported is the part of your score you can change fastest.`,
+        go_('I paid it', () => extraCard(L.debts.find((d) => d.id === x.id), x.pay)), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.skipStatement(X, x.id, x.statement), 'Not this month.') }, 'Not this month'));
+    }
+    case 'service': {
+      const x = step.item;
+      return box(`${x.name}: due now`, dueText(x), go_(x.id === 'check' ? 'Show me what to look at' : 'It’s done', () => serviceCard(x)), alt('Ask me in two weeks', () => change((X) => C.serviceLater(X, x.id, App.today), 'In two weeks, then.')));
+    }
+    case 'score': {
+      const n = scoreBox();
+      return box('What is your credit score this month?', `It was ${step.last.score} on ${shortDay(step.last.date)}. Looking it up never lowers it.`,
+        h('div', { style: 'flex:1 1 140px' }, n), go_('Write it', () => { const a = readScore(n); if (a !== null) change((X) => C.noteScore(X, a, step.last.bureau, App.today), `${a} written down.`); }), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => { X.credit.later = C.addDays(App.today, 7); }, 'Next week, then.') }, 'Next week'));
+    }
     case 'copy': return box('Save a copy of your ledger', 'It lives only on this device. Send a copy to your email or Drive, so a lost phone doesn’t take it along.', go_('Save a copy', download), alt('Ask me next week', () => App.store.mutate((X) => { X.nextCopy = C.addDays(App.today, 7); })));
     case 'kaizen': return box(`One small step for ${monthName(v.key, { month: 'long' })}`, 'Not a resolution. Something small enough that you will still be doing it on the 30th.', go_('Choose a step', kaizenCard));
     case 'write': return box('Nothing written yet today', 'As it happens, or all at once this evening. Both work.');
@@ -195,7 +263,7 @@ function monthPart(L, v) {
       h('small', null, i + 1)));
   }
   App.fresh = null;
-  return part(monthName(v.key), h('div', { class: 'month' }, ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => h('div', { class: 'dow', 'aria-hidden': 'true' }, d)), cells));
+  return partAt('stamps', monthName(v.key), h('div', { class: 'month' }, ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => h('div', { class: 'dow', 'aria-hidden': 'true' }, d)), cells));
 }
 function dayCard(d) {
   const L = App.state(), list = L.entries.filter((e) => e.date === d);

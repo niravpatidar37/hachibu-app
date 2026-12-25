@@ -93,7 +93,8 @@
   // ---------- the ledger ----------
   const CATS = [
     { id: 'groceries', name: 'Groceries', kind: 'need' },
-    { id: 'transport', name: 'Transport', kind: 'need' },
+    { id: 'car', name: 'Car', kind: 'need' },
+    { id: 'transport', name: 'Transit', kind: 'need' },
     { id: 'home', name: 'Home', kind: 'need' },
     { id: 'health', name: 'Health', kind: 'need' },
     { id: 'family', name: 'Family', kind: 'need' },
@@ -119,6 +120,8 @@
       craft: { name: '', goal: 60, log: {} },
       goal: { age: null, on: null, match: false, free: 65, real: 5, draw: 3.5, later: 0, raise: 0, pension: 1500, events: [] },
       home: { on: true, age: 35, price: 0, gross: 0, partner: 0, rate: 4.8, years: 30, growth: 1, fhsa: false, fhsaUsed: 0 },
+      car: { since: null, every: {}, last: {}, readings: [], own: [], later: {} },
+      credit: { scores: [], late: null, noCard: false, reports: { equifax: null, transunion: null }, later: null },
     };
   }
 
@@ -216,28 +219,33 @@
     return { items, total: sum(items, (i) => i.total) };
   }
 
-  // Most specific first: "metro pass" is transit, plain "Metro" is the grocery store,
-  // "uber eats" is a delivery, plain "uber" is a ride.
+  const wholeWords = (words) => new RegExp(`(^|[^a-z0-9])(${words})(?![a-z0-9])`);
+  // Most specific first: "metro pass" is transit, plain "Metro" is the grocery store, "uber eats" is a
+  // delivery, plain "uber" is a ride.
   const WORDS = [
     ['delivery', 'uber eats|ubereats|doordash|door dash|skipthedishes|skip the dishes|skip dishes|instacart meal|fantuan|takeout|takeaway|ordered in'],
-    ['transport', 'metro pass|metro ticket|bus pass|go train|go bus|gas station'],
-    ['home', 'phone bill|cell bill|water bill|gas bill|enbridge|rent|hydro|electricity|internet|wifi|rogers|bell|telus|fido|koodo|freedom mobile|public mobile|insurance|laundry|cleaning|detergent'],
+    ['transport', 'metro pass|metro ticket|bus pass|go train|go bus'],
+    ['car', 'gas station|costco gas|car insurance|auto insurance|car wash|carwash|car battery|car repair|car service|car maintenance|car charging|ev charging|charging station|supercharger|driver.?s licen[cs]e'],
+    ['home', 'phone bill|cell bill|water bill|gas bill|enbridge|enbridge gas|natural gas|atco|atco gas|fortis|fortisbc|rent|hydro|electricity|internet|wifi|rogers|bell|telus|fido|koodo|freedom mobile|public mobile|insurance|laundry|cleaning|detergent'],
     ['groceries', 'grocery|groceries|no frills|nofrills|freshco|food basics|loblaws|superstore|sobeys|metro|costco|walmart|farm boy|longos|instacart|save on foods|safeway|maxi|provigo|iga|t&t|indian store|vegetables|veggies|fruit|fruits|milk|bread|eggs|rice|atta|dal|paneer'],
-    ['transport', 'uber|lyft|taxi|cab|presto|ttc|stm|opus|translink|compass card|oc transpo|via rail|bus|train|petro canada|petro-canada|petrocan|esso|shell|gas|parking|407|toll|oil change|carwash|car wash'],
+    ['transport', 'uber|lyft|taxi|cab|presto|ttc|stm|opus|translink|compass card|oc transpo|via rail|bus|train'],
+    ['car', 'petro canada|petro-canada|petrocan|esso|shell|ultramar|gas|fuel|diesel|parking|407|toll|tolls|oil change|mr lube|jiffy lube|brake|brakes|rotors|tire|tires|alignment|mechanic|tow|towing|muffler|transmission|windshield|tune.?up|detailing|licence plate|license plate|icbc|saaq|caa|car'],
     ['health', 'shoppers drug mart|shoppers|rexall|pharmacy|prescription|medicine|doctor|dentist|physio|clinic|massage|gym|goodlife|fit4less|glasses'],
     ['learning', 'book|books|course|udemy|coursera|tuition|exam|kindle|workshop|class|indigo'],
-    ['unexpected', 'wedding|repair|repairs|fix|fine|ticket|plumber|mechanic|emergency|vet|tow'],
+    ['unexpected', 'wedding|repair|repairs|fix|fine|ticket|plumber|emergency|vet'],
     ['family', 'sent money|send money|sent home|remitly|western union|wise transfer|gift|mom|dad|kids|school|daycare|diapers|toy|toys|birthday'],
     ['fun', 'movie|movies|cineplex|netflix|crave|disney|spotify|game|games|steam|riot|valorant|concert|trip|hotel|airbnb|party|lcbo|beer store'],
-    ['shopping', 'amazon|canadian tire|dollarama|winners|homesense|marshalls|best buy|ikea|sport chek|shein|temu|uniqlo|h&m|zara|clothes|shirt|shoes|boots|jacket|jeans|dress|gadget|headphones|phone|sale'],
+    ['shopping', 'amazon|dollarama|winners|homesense|marshalls|best buy|ikea|sport chek|shein|temu|uniqlo|h&m|zara|clothes|shirt|shoes|boots|jacket|jeans|dress|gadget|headphones|phone|sale'],
     ['eatout', 'tims|timmies|tim hortons|starbucks|second cup|coffee|tea|chai|cafe|mcdonalds|a&w|harveys|popeyes|kfc|wendys|burger|pizza|shawarma|sushi|restaurant|breakfast|brunch|lunch|dinner|snack|snacks|samosa|bubble tea|bar|pub'],
-  ].map(([cat, words]) => [cat, new RegExp(`(^|[^a-z0-9])(${words})(?![a-z0-9])`)]);
+  ].map(([cat, words]) => [cat, wholeWords(words)]);
   const plain = (s) => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ').trim();
 
   function guessCat(note, L) {
     const n = plain(note);
     if (!n) return null;
-    for (let i = L.entries.length - 1; i >= 0; i--) if (!L.entries[i].debt && plain(L.entries[i].note) === n) return L.entries[i].cat;
+    const last = L.entries.findLast((e) => !e.debt && plain(e.note) === n && !beforeCar(e));
+    if (last) return last.cat;
+    if (n.includes('canadian tire')) return carKind(n) ? 'car' : 'shopping'; // they sell everything
     const hit = WORDS.find(([, re]) => re.test(n));
     return hit ? hit[0] : null;
   }
@@ -436,7 +444,8 @@
     const key = ensureMonth(L, today).key;
     const inJar = jar(L, y, key);
     const undo = { due: y.due, since: y.since, carry: y.carry, paid: y.paid, entries: [] };
-    const put = (n, extra) => { const e = { id: uid(), date: today, amount: n, cat: 'unexpected', note: y.name, ...extra }; L.entries.push(e); undo.entries.push(e.id); };
+    const kind = carKind(y.name), cat = kind ? { cat: 'car', car: kind } : { cat: 'unexpected' };
+    const put = (n, extra) => { const e = { id: uid(), date: today, amount: n, ...cat, note: y.name, ...extra }; L.entries.push(e); undo.entries.push(e.id); };
     if (Math.min(paid, inJar) > 0) put(Math.min(paid, inJar), { src: 'jar' });
     if (paid > inJar) put(r2(paid - inJar), {});
     y.paid = { key, share: yearlyShare(L, y, key) };
@@ -456,10 +465,10 @@
   }
 
   // An emergency is what the savings are for, so it does not have to wreck the month too.
-  function fromSavings(L, { amount: n, note, cat }, today) {
+  function fromSavings(L, { amount: n, ...line }, today) {
     const id = uid();
-    L.entries.push({ id, date: today, amount: n, note, cat, src: 'savings' });
-    L.savings.push({ id: uid(), date: today, amount: n, kind: 'out', note, ref: id });
+    L.entries.push({ id, date: today, amount: n, ...line, src: 'savings' });
+    L.savings.push({ id: uid(), date: today, amount: n, kind: 'out', note: line.note, ref: id });
   }
   function removeEntry(L, id) {
     const y = L.yearly.find((x) => x.undo && x.undo.entries.includes(id));
@@ -539,9 +548,21 @@
     const now = follow(d, today);
     return (cents(now.left) + Rules.interest(cents(now.left), rateOf(d), Math.max(0, daysBetween(now.last, today)))) / 100;
   }
-  const openDebts = (L, today) => L.debts.filter((d) => owed(d, today) > 0);
+  // A card paid in full every month is not a debt. It only matters for the credit score.
+  const openDebts = (L, today) => L.debts.filter((d) => !d.full && owed(d, today) > 0);
   const firstDebt = (L, today) => openDebts(L, today).reduce((top, d) => (!top || d.rate > top.rate ? d : top), null);
   const debtCost = (L, today) => sum(openDebts(L, today), (d) => owed(d, today) * d.rate / 100);
+
+  // What a usual month leaves to live on, once the savings have moved.
+  const livingOf = (L) => { const s = L.settings, n = usualCheques(s.pay); return r2(s.livingBase - n * toMove(s, s.livingBase / n, false)); };
+  const DEAR = 7; // percent a year: above this, clearing a debt beats what savings and shares can be expected to bring
+  // Of `n` that has just come into savings, how much does more on a debt. A month of living stays where it is.
+  function sendOn(L, n, today) {
+    const debt = firstDebt(L, today);
+    if (!debt || debt.rate < DEAR) return null;
+    const amount = r2(Math.min(n, savings(L) - livingOf(L), payoffToday(debt, today)));
+    return amount > 0 ? { debt, amount } : null;
+  }
 
   // Where a loan goes from here if `more` is added to every regular payment. `end` is null when the
   // payments don't even cover the interest. `saved` and `fewer` compare it with adding nothing.
@@ -583,7 +604,9 @@
     const written = new Set(L.entries.map((e) => e.id));
     return L.debts.flatMap((d) => [...d.log, ...follow(d, to).lines].filter(within(from, to)).filter((x) => !written.has(x.extra)).map((x) => ({ ...x, debt: d.id, name: d.name })));
   }
-  const loanMonthly = (d) => (d.pay ? r2(d.pay.amount * PER_YEAR[d.pay.every] / 12) : 0);
+  // What payments come to in a month, on average. Counted in cents, so that half a cent goes up.
+  const aMonth = (pays) => Math.round(pays.reduce((t, [n, every]) => t + cents(n) * PER_YEAR[every], 0) / 12) / 100;
+  const loanMonthly = (d) => (d.pay ? aMonth([[d.pay.amount, d.pay.every]]) : 0);
 
   // Before anything about a loan changes, what happened so far moves to its history.
   function settle(d, today) {
@@ -592,28 +615,33 @@
     Object.assign(d, { balance: now.left, on: now.last, from: today, extra: [] });
   }
   // `bill` is the one in the list of bills that was this loan's payment, so it isn't counted twice.
-  function addDebt(L, { name, balance, rate, pay, bill }, today) {
+  // `borrowed` is what the loan was at the very start, so the progress shown is the real one.
+  // Only a card or a line of credit has a `limit`. `statement` is the day of the month its balance is reported.
+  function addDebt(L, { name, balance, rate, pay, bill, borrowed, limit, statement, full, auto, car }, today) {
     const id = uid();
-    L.debts.push({ ...blankDebt(today, balance), id, name, balance, rate, pay: pay || null });
+    L.debts.push({ ...blankDebt(today, balance), start: Math.max(balance, borrowed || 0), id, name, balance, rate, pay: pay || null, limit: limit || null, statement: statement || null, full: !!full, auto: !!auto, car, seen: today });
     if (bill) L.bills = L.bills.filter((b) => b.id !== bill);
     return id;
   }
-  function changeDebt(L, id, { name, balance, rate, pay, plus, bill }, today) {
+  function changeDebt(L, id, { name, balance, rate, pay, plus, bill, borrowed, limit, statement, full, auto, car }, today) {
     const d = L.debts.find((x) => x.id === id);
     settle(d, today);
     // A balance you copy from the lender counts from today, and replaces whatever was worked out here.
     if (balance !== undefined && balance !== d.balance) { Object.assign(d, { balance, on: today, start: Math.max(d.start, balance) }); for (const x of d.log) x.fixed = true; }
-    for (const [k, v] of Object.entries({ name, rate, pay, plus })) if (v !== undefined) d[k] = v;
+    if (balance !== undefined) d.seen = today;
+    for (const [k, v] of Object.entries({ name, rate, pay, plus, limit, statement, full, auto, car })) if (v !== undefined) d[k] = v;
+    if (borrowed) d.start = Math.max(borrowed, d.balance);
     if (d.balance > 0) d.done = null;
     if (bill) L.bills = L.bills.filter((b) => b.id !== bill);
   }
-  // Something extra, from this month's money or out of savings. Never more than what is owed.
+  // Something extra, from this month's money or out of savings. Never more than what is owed. On a card
+  // it may also cover what is already written down as spent ('written'), so it is not counted twice.
   function payExtra(L, id, n, from, today) {
     const d = L.debts.find((x) => x.id === id), paid = Math.min(n, payoffToday(d, today)), ref = uid(), note = `Extra on ${d.name}`;
     if (!(paid > 0)) return 0;
     d.extra.push({ id: ref, date: today, amount: paid });
     if (from === 'savings') L.savings.push({ id: uid(), date: today, amount: paid, kind: 'out', note, ref });
-    else L.entries.push({ id: ref, date: today, amount: paid, cat: 'debt', note, debt: id });
+    else if (from !== 'written') L.entries.push({ id: ref, date: today, amount: paid, cat: 'debt', note, debt: id });
     return paid;
   }
   // Paid off. The payment can go on, now to savings: a usual month sets that much more aside.
@@ -632,10 +660,270 @@
       if (d.done && owed(d, d.done) > 0) d.done = null;
     }
   }
+  // ---------- seeing debts clearly ----------
+  // What was owed at the end of any day, also in the past and before the loan was changed.
+  function balanceOn(d, date) {
+    if (date >= d.on) return follow(d, date).left;
+    const line = d.log.filter((x) => x.date <= date).at(-1), first = d.log[0];
+    return line ? line.left : first ? r2(first.left + first.paid - first.interest) : d.balance;
+  }
+  // Every payment still to come, to the last one. Empty when there is no end at this pace.
+  function schedule(d, today) {
+    const f = forecast(d, today, d.plus);
+    return f && f.end ? follow(d, f.end).lines.filter((x) => x.date > today) : [];
+  }
+  const byYear = (lines) => [...new Set(lines.map((x) => x.date.slice(0, 4)))].map((year) => { const own = lines.filter((x) => x.date.startsWith(year)); return { year, paid: sum(own, (x) => x.paid), interest: sum(own, (x) => x.interest), left: own.at(-1).left }; });
+  function paidSoFar(d, today) {
+    const lines = [...d.log, ...follow(d, today).lines].filter((x) => x.date <= today);
+    return { paid: sum(lines, (x) => x.paid), interest: sum(lines, (x) => x.interest), payments: lines.filter((x) => !x.extra).length };
+  }
+  // All debts in one look, the dearest first. `end` is the day the last one is gone, and `stuck` are
+  // the ones that never get there: no payments, or payments that don't cover the interest. With
+  // some of those, `rest` is the day the others are gone.
+  function debtsView(L, today) {
+    const list = openDebts(L, today).sort((a, b) => b.rate - a.rate), ways = list.map((d) => forecast(d, today, d.plus)), stuck = list.filter((d, i) => !ways[i] || !ways[i].end), ends = ways.map((f) => f && f.end).filter(Boolean).sort();
+    const total = sum(list, (d) => owed(d, today)), borrowed = sum(list, (d) => Math.max(d.start, owed(d, today))), paid = r2(borrowed - total);
+    return {
+      list, stuck, total, borrowed, paid, pct: borrowed ? Math.floor(paid / borrowed * 100) : 0, monthly: aMonth(list.filter((d) => d.pay).map((d) => [d.pay.amount + d.plus, d.pay.every])),
+      interest: sum(ways.filter((f) => f && f.end), (f) => f.interest), end: stuck.length ? null : ends.at(-1) || null, rest: stuck.length ? ends.at(-1) || null : null,
+    };
+  }
+  // The line from the first day written down to nothing, month by month. `more` tries another extra
+  // per payment ({ id: dollars }): it bends what is to come and leaves the past alone.
+  function debtPath(L, today, more = {}) {
+    const all = L.debts.map((d) => { const x = structuredClone(d); settle(x, today); if (more[d.id] !== undefined) x.plus = more[d.id]; return x; });
+    if (!all.length) return [];
+    const from = all.map((d) => d.since).sort()[0], to = all.map((d) => (forecast(d, today, d.plus) || {}).end).filter(Boolean).sort().at(-1) || addMonths(today, 24), days = [from, today, to];
+    for (let p = periodOf(from); p.end < to; p = shiftPeriod(p.key, 1)) days.push(p.end);
+    return [...new Set(days)].sort().map((date) => ({ date, left: sum(all.filter((d) => d.since <= date), (d) => balanceOn(d, date)) }));
+  }
+  // The smallest whole-dollar extra per payment that has it gone by a day. 0 if it gets there by
+  // itself, null if there is no payment before then.
+  function plusToEndBy(d, today, by) {
+    const ok = (n) => { const f = forecast(d, today, n); return !!f && !!f.end && f.end <= by; };
+    return search(ok, Math.ceil(owed(d, today) * 1.1) + 1, 0);
+  }
+  // ---------- the credit score ----------
+  // Use less than 30% of a limit (FCAC). The names of the bands are Equifax Canada's, the 600 an insured
+  // mortgage needs is CMHC's. Lenders report about once a month, usually the balance on the statement.
+  const UNDER = 30, INSURED = 600, ASK_BEFORE = 4; // percent, points, days before the statement
+  const BANDS = [{ from: 760, name: 'Excellent' }, { from: 725, name: 'Very good' }, { from: 660, name: 'Good' }, { from: 560, name: 'Fair' }, { from: 300, name: 'Poor' }];
+  const scoreFits = (n) => Number.isInteger(n) && n >= 300 && n <= 900;
+  const scoreBand = (n) => BANDS.find((b) => n >= b.from);
+  function noteScore(L, n, bureau, today) {
+    L.credit.scores = [...L.credit.scores.filter((s) => s.date !== today || s.bureau !== bureau), { id: uid(), date: today, score: n, bureau }].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    L.credit.later = null;
+  }
+  const reportChecked = (L, bureau, today) => { L.credit.reports[bureau] = today; };
+  const statementDay = (d, today) => (d.statement ? payDates({ every: 'month', days: [d.statement] }, addDays(today, -1)).next().value : null);
+  const usedOf = (owing, limit) => (limit > 0 ? Math.floor(cents(owing) * 100 / cents(limit)) : null); // rounded down: 30 always means over the line
+  function cardView(d, today) {
+    const now = owed(d, today);
+    return { id: d.id, name: d.name, owed: now, limit: d.limit, used: usedOf(now, d.limit), pay: Rules.payUnder(cents(now), cents(d.limit), UNDER) / 100, statement: statementDay(d, today), seen: d.seen || d.on, full: d.full, auto: d.auto };
+  }
+  // The balance you read in the bank's app.
+  const cardBalance = (L, id, n, today) => changeDebt(L, id, { balance: n }, today);
+  const skipStatement = (L, id, date) => { L.debts.find((d) => d.id === id).skip = date; };
+
+  // Cards written down as a plain debt: older versions didn't ask for a limit.
+  const CARD_NAME = wholeWords('visa(?! (?:application|fee|fees|costs))|master ?card|amex|american express|card|line of credit');
+  const bareCards = (L) => (L.credit.noCard ? [] : L.debts.filter((d) => !d.done && !d.limit && CARD_NAME.test(plain(d.name))));
+
+  // What helps the score, in the order it helps soonest. 'keep' is never finished: it is how you go on.
+  function creditPlan(L, today, cards, bare) {
+    const own = L.debts.filter((d) => !d.done || d.limit), byHand = own.filter((d) => (d.pay || d.limit) && !d.auto), over = cards.filter((x) => x.pay > 0);
+    const old = Object.keys(L.credit.reports).filter((b) => !L.credit.reports[b] || addMonths(L.credit.reports[b], 12) <= today);
+    return [
+      { id: 'late', state: L.credit.late === null ? 'ask' : L.credit.late ? 'do' : 'done' },
+      { id: 'auto', state: !own.length ? 'ask' : byHand.length ? 'do' : 'done', left: byHand },
+      { id: 'cards', state: over.length ? 'do' : bare.length || (!cards.length && !L.credit.noCard) ? 'ask' : 'done', left: over },
+      { id: 'report', state: old.length ? 'do' : 'done', left: old },
+      { id: 'quiet', state: 'keep' }, { id: 'history', state: 'keep' },
+    ];
+  }
+  function creditView(L, today) {
+    const cards = L.debts.filter((d) => d.limit).map((d) => cardView(d, today)), owing = sum(cards, (x) => x.owed), limit = sum(cards, (x) => x.limit), bare = bareCards(L), plan = creditPlan(L, today, cards, bare);
+    const last = L.credit.scores.at(-1), lines = last ? L.credit.scores.filter((s) => s.bureau === last.bureau) : [], up = last && BANDS.filter((b) => b.from > last.score).at(-1);
+    return {
+      cards, bare, owed: owing, limit, used: cards.length ? usedOf(owing, limit) : null, pay: sum(cards, (x) => x.pay), plan, now: plan.find((x) => x.state === 'do' || x.state === 'ask') || null,
+      score: last ? { last: last.score, date: last.date, bureau: last.bureau, lines, change: lines.length > 1 ? last.score - lines[0].score : null, band: scoreBand(last.score).name, next: up ? { name: up.name, points: up.from - last.score } : null } : null,
+    };
+  }
+  // The days before a statement are when paying a card counts most: first its balance, then what to pay.
+  function statementStep(L, today) {
+    for (const d of L.debts.filter((x) => x.limit && x.statement)) {
+      const card = cardView(d, today);
+      if (d.skip === card.statement || daysBetween(today, card.statement) > ASK_BEFORE) continue;
+      if (card.seen < addDays(card.statement, -ASK_BEFORE)) return { id: 'statement', card };
+      if (card.pay > 0) return { id: 'under', card };
+    }
+    return null;
+  }
+  const scoreDue = (L, today) => { const s = L.credit.scores.at(-1); return !!s && addDays(s.date, 30) <= today && !(L.credit.later && L.credit.later > today); };
+
   function investMoney(L, n, today) {
     addSaving(L, today, n, 'invest', 'Invested');
     L.invest.value = r2(L.invest.value + n);
   }
+
+  // ---------- the car ----------
+  // Its costs are ordinary lines with the category 'car'. `car` says what kind of cost it was, and a
+  // line may carry the odometer (`km`) and, for gas, the litres. Loan and insurance come from the
+  // month's bills, so nothing has to be written twice.
+  const CAR = [
+    { id: 'gas', name: 'Gas', group: 'gas' }, { id: 'oil', name: 'Oil change', group: 'service' }, { id: 'brakes', name: 'Brakes', group: 'service' },
+    { id: 'tires', name: 'Tires', group: 'service' }, { id: 'repair', name: 'Repair', group: 'service' }, { id: 'wash', name: 'Car wash', group: 'other' },
+    { id: 'parking', name: 'Parking', group: 'other' }, { id: 'tolls', name: 'Tolls', group: 'other' }, { id: 'insurance', name: 'Insurance', group: 'insurance' },
+    { id: 'plates', name: 'Licence and plates', group: 'other' }, { id: 'other', name: 'Something else', group: 'other' },
+  ];
+  const CAR_WORDS = [
+    ['oil', 'oil change|engine oil|motor oil|mr lube|jiffy lube'], ['brakes', 'brake|brakes|rotor|rotors'], ['wash', 'car wash|carwash|detailing'],
+    ['insurance', 'car insurance|auto insurance|icbc'], ['plates', 'licence plate|license plate|licence plates|driver.?s licen[cs]e|saaq'], ['other', 'car charging|ev charging|charging station|supercharger|caa'], ['parking', 'parking|parkade'], ['tolls', '407|toll|tolls'],
+    ['gas', 'gas|fuel|diesel|petro canada|petro-canada|petrocan|esso|shell|ultramar'], ['tires', 'tire|tires|alignment'], ['repair', 'mechanic|car repair|car battery|car service|car maintenance|tune.?up|tow|towing|muffler|transmission|windshield'],
+  ].map(([kind, words]) => [kind, wholeWords(words)]);
+  function carKind(note) {
+    const n = plain(note).replace(/canadian tire|gas bill|enbridge( gas)?|natural gas|atco( gas)?|fortis(bc)?( gas)?/g, ''); // a shop, and heating
+    const hit = CAR_WORDS.find(([, re]) => re.test(n));
+    return hit ? hit[0] : null;
+  }
+  const CAR_NAME = wholeWords('car|auto|vehicle|truck|honda|toyota|mazda|hyundai|kia|ford|chevrolet|chevy|nissan|subaru|volkswagen|vw|tesla|bmw|audi|mercedes|lexus|jeep|dodge|gmc|acura');
+  const isCar = (x) => (x.car === undefined || x.car === null ? CAR_NAME.test(plain(x.name)) : !!x.car);
+  const carKinds = (L) => [...CAR.slice(0, 5), ...L.car.own.map((x) => ({ id: x.id, name: x.name, group: 'service' })), ...CAR.slice(5)];
+  const carOf = (L, id) => carKinds(L).find((k) => k.id === id) || CAR.at(-1);
+
+  function carMonth(L, key) {
+    const p = shiftPeriod(key, 0), groups = { loan: 0, insurance: 0, gas: 0, service: 0, other: 0 }, kinds = {};
+    const add = (id, n) => { const k = kinds[id] || (kinds[id] = { total: 0, count: 0 }), g = id === 'loan' ? id : carOf(L, id).group; k.total = r2(k.total + n); k.count += n > 0 ? 1 : 0; groups[g] = r2(groups[g] + n); };
+    for (const b of (L.months[key] || BLANK).bills) {
+      if (b.kind === 'yearly') continue; // a jar filling up is not a cost yet: it counts when the bill is paid
+      const debt = b.kind === 'loan' && L.debts.find((d) => 'd:' + d.id === b.id);
+      if (isCar(debt || b)) add(b.kind === 'loan' || /payment|loan|lease|financ/i.test(b.name) ? 'loan' : /insur/i.test(b.name) ? 'insurance' : 'other', b.amount);
+    }
+    const entries = L.entries.filter((e) => e.cat === 'car').filter(within(p.start, p.end));
+    for (const e of entries) add(carOf(L, e.car).id, e.amount);
+    return { key, groups, kinds, total: sum(Object.values(groups)), entries };
+  }
+  // Every kind on its own over some months: gas, oil changes, brakes, the loan. The biggest first.
+  function carTotals(L, months) {
+    const ids = [...new Set(months.flatMap((m) => Object.keys(m.kinds)))], of = (id, what) => sum(months, (m) => (m.kinds[id] ? m.kinds[id][what] : 0));
+    return ids.map((id) => ({
+      id, name: id === 'loan' ? 'Loan payments' : carOf(L, id).name, total: of(id, 'total'), count: of(id, 'count'),
+      lines: months.flatMap((m) => m.entries).filter((e) => carOf(L, e.car).id === id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    })).sort((a, b) => b.total - a.total);
+  }
+  // The car over time. A usual month is the average of the full ones: not the short first page, and
+  // not the month that is still running. `share` is its part of your take-home pay, in percent.
+  function carView(L, today) {
+    const now = periodOf(today).key, months = Object.keys(L.months).filter((k) => k <= now).sort().slice(-13).map((k) => carMonth(L, k));
+    const full = months.filter((m) => m.key < now && L.months[m.key].from === shiftPeriod(m.key, 0).start), pay = L.settings.pay.amount * PER_YEAR[L.settings.pay.every] / 12;
+    const usual = full.length ? Math.round(full.reduce((t, m) => t + cents(m.total), 0) / full.length) / 100 : null;
+    const o = odometer(L, today), perKm = usual && o && o.perDay ? Math.round(usual / (o.perDay * 365.25 / 12) * 100) / 100 : null;
+    return { now: months.at(-1), months, usual, share: usual !== null && pay ? Math.round(usual / pay * 100) : null, perKm };
+  }
+
+  // ---------- the odometer and the service book ----------
+  const reading = (text, re) => { const m = re.exec(String(text).trim()); return m && Number(m[1].replace(',', '.')) > 0 ? Number(m[1].replace(',', '.')) : null; };
+  const parseKm = (text) => reading(String(text).replace(/(\d)[ ,\u00a0\u202f](?=\d{3})/g, '$1'), /^(\d+)(?:\.\d+)?\s*(?:km)?$/i);
+  const parseLitres = (text) => reading(text, /^(\d+(?:[.,]\d+)?)\s*(?:l|litres?|liters?)?$/i);
+  // A litre has never cost more than $4 here, so a higher price is a slip in the litres. A low one can
+  // be points or a gift card, and 150 L is more than the tank of a big pickup.
+  const litresFit = (litres, paid) => litres <= 150 && paid <= 4 * litres;
+  const readings = (L) => [...L.car.readings, ...L.entries.filter((e) => e.cat === 'car' && e.km), ...Object.values(L.car.last).filter((x) => x.km)]
+    .map((x) => ({ id: x.id, date: x.date, km: x.km })).sort((a, b) => (a.date === b.date ? a.km - b.km : a.date < b.date ? -1 : 1));
+  // The last reading, and where the odometer is about now. The pace is measured over half a year at
+  // most, and never over less than two weeks.
+  function odometer(L, today) {
+    const all = readings(L).filter((x) => x.date <= today), last = all.at(-1);
+    if (!last) return null;
+    const first = all.find((x) => x.date >= addDays(last.date, -183)), days = daysBetween(first.date, last.date), perDay = days >= 14 && last.km > first.km ? (last.km - first.km) / days : null;
+    return { km: last.km, date: last.date, perDay, now: Math.round(last.km + (perDay || 0) * daysBetween(last.date, today)) };
+  }
+  const noteKm = (L, km, today) => { L.car.readings.push({ id: uid(), date: today, km }); };
+  // Between the readings before and after it, and no more than 1,500 km a day: anything else is a slip of the finger.
+  function kmFits(L, date, km, but) {
+    const all = readings(L).filter((x) => x.id !== but || !but), before = all.filter((x) => x.date < date).at(-1), after = all.find((x) => x.date > date);
+    return km > 0 && km < 2e6 && (!before || (km >= before.km && km - before.km <= 1500 * daysBetween(before.date, date))) && (!after || km <= after.km);
+  }
+
+  // Usual intervals: CAA (oil, brakes once a year), garages (brakes every 20,000 km), Transport Canada (tires, and the monthly look). The owner's
+  // manual wins, so each one can be changed; null leaves it out. Read in December 2026.
+  const SERVICE = [
+    { id: 'check', name: 'Two-minute check', every: { months: 1, km: null } }, { id: 'oil', name: 'Oil change', every: { months: 6, km: 8000 } },
+    { id: 'brakes', name: 'Brakes', every: { months: 12, km: 20000 } }, { id: 'tires', name: 'Tires', every: { months: 6, km: 10000 } },
+  ];
+  const SOON = 21; // days
+  const addMonths = (date, n) => { const p = shiftPeriod(date.slice(0, 7), n); return `${p.key}-${pad(Math.min(Number(date.slice(8)), p.days))}`; };
+  const setEvery = (L, id, every) => { L.car.every[id] = every; };
+  const serviceDone = (L, id, { date, km }) => { L.car.last[id] = { date, km: km || null }; delete L.car.later[id]; };
+  function addService(L, { name, months, km }) {
+    const id = uid();
+    L.car.own.push({ id, name });
+    setEvery(L, id, { months, km });
+    return id;
+  }
+  const serviceOff = (L) => [...SERVICE, ...L.car.own].filter((s) => L.car.every[s.id] === null).map(({ id, name }) => ({ id, name }));
+  // When each thing was last done, and the day it is due again: its date, or the day its kilometres
+  // run out at your pace, whichever comes first.
+  function serviceBook(L, today) {
+    const o = odometer(L, today), rank = { due: 0, soon: 1, ok: 2, unknown: 3 };
+    return [...SERVICE, ...L.car.own].map((s) => ({ ...s, every: L.car.every[s.id] === undefined ? s.every : L.car.every[s.id] })).filter((s) => s.every).map((s) => {
+      const done = [...L.entries.filter((e) => e.cat === 'car' && e.car === s.id && e.amount > 0), ...(L.car.last[s.id] ? [L.car.last[s.id]] : [])].filter((x) => x.date <= today);
+      const last = done.reduce((a, b) => (!a || b.date >= a.date ? b : a), null);
+      if (!last) return { ...s, last: null, by: null, kmLeft: null, cost: null, state: 'unknown' };
+      const days = [], km = s.every.km && last.km ? last.km + s.every.km : null;
+      if (s.every.months) days.push(addMonths(last.date, s.every.months));
+      if (km && o && o.perDay) days.push(addDays(o.date, Math.round((km - o.km) / o.perDay)));
+      const by = days.sort()[0] || null, kmLeft = km && o ? km - o.now : null;
+      const state = (by && by <= today) || (kmLeft !== null && kmLeft <= 0) ? 'due' : by && daysBetween(today, by) <= SOON ? 'soon' : 'ok';
+      return { ...s, last: { date: last.date, km: last.km || null }, by, kmLeft, cost: last.amount || null, state };
+    }).sort((a, b) => rank[a.state] - rank[b.state] || ((a.by || '') < (b.by || '') ? -1 : (a.by || '') > (b.by || '') ? 1 : 0));
+  }
+
+  const serviceLater = (L, id, today) => { L.car.later[id] = addDays(today, 14); };
+  const serviceDue = (L, today) => serviceBook(L, today).find((s) => s.state === 'due' && !(L.car.later[s.id] > today));
+
+  // Litres per 100 km since the oldest fill-up of an unbroken row. The first tank only marks where the
+  // count starts: what was burnt is what went in after it.
+  function fuel(L) {
+    const all = L.entries.filter((e) => e.cat === 'car' && e.car === 'gas' && e.amount > 0).sort((a, b) => (a.date === b.date ? (a.km || 0) - (b.km || 0) : a.date < b.date ? -1 : 1));
+    const row = all.slice(all.findLastIndex((e) => !e.km || !e.litres) + 1), km = row.length > 1 ? row.at(-1).km - row[0].km : 0;
+    if (km <= 0) return null;
+    const after = row.slice(1), to = (n, digits) => Math.round(n * 10 ** digits) / 10 ** digits;
+    return { per100: to(after.reduce((n, e) => n + e.litres, 0) / km * 100, 1), perKm: to(sum(after, amount) / km, 4), price: to(row.at(-1).amount / row.at(-1).litres, 3), fills: row.length, km };
+  }
+
+  // ---------- counted already ----------
+  // Loans, bills and jars count by themselves, and paying a card is not new spending. When one of those
+  // payments is typed by hand, this says who has it already: a loan, a card, a debt, a bill or a jar.
+  // 'new' is one that has no place yet. A name has to fit, and for a bill or a jar the amount too.
+  const PAID = wholeWords('payments?|pay|paid|paying|bill|back|instal?lment'), FILLER = ['payment', 'payments', 'pay', 'paid', 'paying', 'bill', 'back', 'off', 'the', 'my', 'to', 'for', 'and', 'of'];
+  const A_LOAN = wholeWords('(?:car|auto|vehicle|truck) (?:payments?|financ(?:e|ing))|loan'), A_CARD = wholeWords('(?:credit )?card (?:payment|bill)|(?:pay|paid|paying) (?:off )?(?:the |my )?(?:credit )?card|line of credit'), A_LEASE = wholeWords('lease');
+  const bare = (s) => plain(s).split(/[^a-z0-9]+/).filter((w) => w && !FILLER.includes(w)), holds = (all, some) => some.length > 0 && some.every((w) => all.includes(w));
+  const counted = (L, note, paid, today, car) => claims(L, note, paid, today) || (car && car !== 'gas' ? claims(L, carOf(L, car).name, paid, today) : null); // a bill called gas heats the home
+  function claims(L, note, paid, today) {
+    const n = plain(note), words = bare(note), loan = A_LOAN.test(n), found = (by, x) => ({ by, id: x.id, name: x.name });
+    if (!words.length) return null;
+    const open = L.debts.filter((d) => d.limit || owed(d, today) > 0), kind = (d) => (d.limit ? 'card' : d.pay ? 'loan' : 'debt');
+    const named = open.find((d) => holds(words, bare(d.name)) && (PAID.test(n) || holds(bare(d.name), words)));
+    if (named) return found(kind(named), named);
+    const fits = (x) => { const own = bare(x.name), a = holds(words, own), b = holds(own, words); return !!paid && (a || b) && paid <= x.amount * 1.35 && ((a && b) || paid >= x.amount * 0.65); };
+    const bill = L.bills.find((b) => A_LOAN.test(plain(b.name)) === loan && fits(b));
+    if (bill) return found('bill', bill);
+    const ours = CAR_NAME.test(n), other = words.some((w) => w !== 'loan' && !/^financ/.test(w));
+    if (loan && (ours || !other)) {
+      const far = (d) => Math.abs(d.pay.amount + d.plus - (paid || 0)), loans = open.filter((d) => d.pay && (!ours || isCar(d))).sort((a, b) => far(a) - far(b));
+      if (loans.length) return found('loan', loans[0]);
+    }
+    const card = A_CARD.test(n), cards = open.filter((d) => d.limit), jar = L.yearly.find(fits);
+    if (card && cards.length) return found('card', cards[0]);
+    if (jar) return found('jar', jar);
+    return loan || card || A_LEASE.test(n) ? { by: 'new', kind: loan ? 'loan' : card ? 'card' : 'bill' } : null;
+  }
+
+  // Gas and repairs written before the car had its own place.
+  const beforeCar = (e) => (e.cat === 'transport' || e.cat === 'unexpected') && !!carKind(e.note);
+  const oldCarLines = (L) => L.entries.filter(beforeCar);
+  const moveToCar = (L) => { for (const e of oldCarLines(L)) Object.assign(e, { cat: 'car', car: carKind(e.note) }); };
 
   // ---------- when work becomes optional ----------
   // Everything is in today's dollars: `real` is growth after inflation, `draw` the share of the
@@ -774,7 +1062,7 @@
   function goals(L, today) {
     const S = L.settings, H = L.home, G = L.goal, n = usualCheques(S.pay);
     const cashNow = savings(L), have = r2(cashNow + L.invest.value), age = ageOn(G, today);
-    const living = r2(S.livingBase - n * toMove(S, S.livingBase / n, false)), aside = r2(yearAside(L, today) / 12);
+    const living = livingOf(L), aside = r2(yearAside(L, today) / 12);
     const rent = sum(L.bills.filter((b) => /rent/i.test(b.name)), amount);
 
     const homeAge = Math.max(H.age, Math.ceil(age)), homeYear = Number(G.on.slice(0, 4)) + homeAge - G.age, months = Math.max(1, Math.round((homeAge - age) * 12));
@@ -783,6 +1071,7 @@
     const buyDay = shiftPeriod(today.slice(0, 7), months).start, open = openDebts(L, today), gone = open.filter((d) => { const f = forecast(d, today, d.plus); return f && f.end && f.end < buyDay; });
     const debts = sum(open.filter((d) => !gone.includes(d)), (d) => loanMonthly(d) || Math.max(owed(d, today) * 0.03, 10)); // lenders count a loan's payment, and 3% of a card's balance
     const q2 = { gross: H.gross, savings: forHome, rate: H.rate, years: H.years, partner: H.partner }, reach = homeReach({ ...q2, debts }), drag = debts ? homeReach({ ...q2, debts: 0 }).price - reach.price : 0;
+    const score = L.credit.scores.at(-1), credit = score ? { score: score.score, short: Math.max(0, INSURED - score.score) } : null;
     const price = H.price || reach.price, closing = Math.round(price * HOME.closing);
     const down = Math.min(price, Math.max(minDown(price), forHome - closing));
     const cost = homeCosts({ price, down, rate: H.rate, years: H.years });
@@ -800,7 +1089,7 @@
       age, have, living, income: r2(living + aside), real: G.real, draw: G.free >= 60 ? 4 : 3.5, later: G.later, raise: G.raise,
       pension: G.pension, wait: buying ? { until: start, real: H.growth } : null, events,
     };
-    return { age, have, cashNow, living, aside, rent, homeAge, homeYear, months, q, saved, cushion, forHome, reach, debts, drag, gone, price, closing, down, cost, own, share, mine, extra, after, plan, free: freedom(plan) };
+    return { age, have, cashNow, living, aside, rent, homeAge, homeYear, months, q, saved, cushion, forHome, reach, debts, drag, gone, price, closing, down, cost, own, share, mine, extra, after, plan, free: freedom(plan), credit };
   }
 
   // ---------- the seven stamps ----------
@@ -840,14 +1129,19 @@
     if (pay) return { id: 'payday', cheque: pay };
     const want = dueWants(L, today)[0];
     if (want) return { id: 'want', want };
-    const debt = L.debts.find((d) => !d.done && !owed(d, today));
+    const debt = L.debts.find((d) => !d.done && !d.full && !owed(d, today));
     if (debt) return { id: 'freed', debt };
+    const card = statementStep(L, today);
+    if (card) return card;
     const blank = blankDays(L, today);
     if (blank >= 3) return { id: 'catchup', days: blank, from: addDays(today, -blank) };
     if (blank) return { id: 'yesterday', date: addDays(today, -1) };
     if (phone && copyDue(L, today)) return { id: 'copy' };
+    const item = serviceDue(L, today);
+    if (item) return { id: 'service', item };
     if (!m.kaizen) return { id: 'kaizen' };
     if (!isWritten(L, today)) return { id: 'write' };
+    if (scoreDue(L, today)) return { id: 'score', last: L.credit.scores.at(-1) };
     if (L.craft.name && !L.craft.log[today]) return { id: 'craft' };
     return { id: 'done' };
   }
@@ -859,7 +1153,9 @@
     stampPayday, duePaydays, nextPayday, addSaving, savings, niceStep, kaizenIdeas, chooseKaizen, kaizenStatus,
     wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
     jar, addYearly, payYearly, moneyIn, fromSavings, removeEntry, startLean, endLean, runway, blankDays, catchUp,
-    owed, payoffToday, openDebts, firstDebt, debtCost, forecast, nextLoanPayment, loanLines, loanMonthly, addDebt, changeDebt, payExtra, finishDebt, investMoney, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
+    owed, payoffToday, openDebts, firstDebt, debtCost, DEAR, sendOn, forecast, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, changeDebt, payExtra, finishDebt, investMoney,
+    UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
+    CAR, carKind, isCar, carKinds, carOf, carMonth, carTotals, carView, counted, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
   };
 });
