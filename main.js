@@ -1,32 +1,55 @@
 // Puts the pages on the screen and keeps them up to date.
 'use strict';
 
+// Another page must not wrap this one, or it could watch the passcode being typed.
+if (window.top !== window) { document.body.replaceChildren(); throw new Error('Hachibu does not open inside another page.'); }
+
+// The lock and the recovery code come before everything else.
+function pageNow(L) {
+  if (!L) return 'locked';
+  if (App.store.lock && !App.store.lock.kept) return 'code';
+  if (!L.started) return 'setup';
+  if (App.choosing || (!App.store.lock && !L.settings.open)) return 'choose';
+  return App.page;
+}
+
 function draw() {
   App.today = C.iso(new Date());
-  const L = App.state();
-  const root = document.documentElement;
-  if (L.settings.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = L.settings.theme;
-  const started = !!L.started;
+  const L = App.state(), page = pageNow(L), open = page === App.page;
+  look(L);
+  if (!L) { closeCard(); card.replaceChildren(); document.querySelector('.toast')?.remove(); App.echo = null; } // nothing of it stays on the screen
   const tabs = document.getElementById('tabs');
-  tabs.hidden = document.getElementById('settings').hidden = !started;
-  document.getElementById('when').textContent = started ? when(App.today, { weekday: 'long', month: 'long', day: 'numeric' }) : '';
-  if (started) C.ensureMonth(L, App.today);
+  tabs.hidden = document.getElementById('settings').hidden = !open;
+  document.getElementById('when').textContent = open ? when(App.today, { weekday: 'long', month: 'long', day: 'numeric' }) : '';
+  if (L?.started) C.ensureMonth(L, App.today);
   if (!tabs.childElementCount) for (const [id, name] of PAGES) tabs.append(h('button', { type: 'button', 'data-page': id, onclick: () => go(id) }, name));
-  paintBar();
   for (const b of tabs.children) { if (b.dataset.page === App.page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
 
   const sheet = document.getElementById('sheet'), held = document.activeElement?.id;
   const folds = [...sheet.querySelectorAll('details[id]')].map((d) => [d.id, d.open]);
-  sheet.replaceChildren(App.pages[started ? App.page : 'setup']());
+  sheet.replaceChildren(App.pages[page]());
   for (const [id, open] of folds) { const d = document.getElementById(id); if (d) d.open = open; }
-  if (App.refocus) { App.refocus = false; document.querySelector('.boxes input')?.focus(); }
+  if (page === 'locked') sheet.querySelector('.field input').focus();
+  else if (App.refocus) { App.refocus = false; document.querySelector('.boxes input')?.focus(); }
   else if (held && held !== 'sheet') document.getElementById(held)?.focus({ preventScroll: true });
 }
 
+// The colours are remembered outside the ledger too, so the lock screen has them. They say nothing about money.
+function look(L) {
+  const root = document.documentElement, was = JSON.parse(localStorage.getItem('hachibu.look') || 'null') || {};
+  const { theme = 'auto', tint = 'green' } = L ? L.settings : was;
+  if (theme === 'auto') delete root.dataset.theme; else root.dataset.theme = theme;
+  root.dataset.tint = tint;
+  if (theme !== was.theme || tint !== was.tint) { try { localStorage.setItem('hachibu.look', JSON.stringify({ theme, tint })); } catch { /* no room; it is only a colour */ } }
+  paintBar();
+}
 // The strip above the page on a phone takes the page's own colour.
 function paintBar() {
   const bar = document.querySelector('meta[name=theme-color]');
-  if (bar) bar.content = getComputedStyle(document.body).backgroundColor;
+  if (!bar) return;
+  const dot = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  dot.fillStyle = getComputedStyle(document.body).backgroundColor; dot.fillRect(0, 0, 1, 1);
+  bar.content = `rgb(${[...dot.getImageData(0, 0, 1, 1).data].slice(0, 3).join(', ')})`;
 }
 
 const NOTICES = {
@@ -43,17 +66,33 @@ function status(s) {
 // Hachibu.exe always answers at "localhost". Anywhere else this is the phone version, and the browser keeps the ledger.
 const laptop = location.hostname === 'localhost';
 App.store = Store.createStore({
-  Core: C, fetch: laptop ? (...a) => fetch(...a) : async () => { throw new TypeError('the browser keeps this ledger'); }, local: localStorage,
+  Core: C, Vault, fetch: laptop ? (...a) => fetch(...a) : async () => { throw new TypeError('the browser keeps this ledger'); }, local: localStorage,
   onChange: draw, onStatus: status, wait: (again) => setTimeout(again, 4000),
 });
 App.store.load().then(() => {
   draw();
-  if (!laptop && App.state().started) navigator.storage?.persist?.(); // asks the browser not to clear the ledger to free up space
+  if (!laptop && (!App.state() || App.state().started)) navigator.storage?.persist?.(); // asks the browser not to clear the ledger to free up space
 });
+
+// ---------- locking by itself ----------
+let hiddenAt = 0, touched = Date.now();
+function lockIfLeft() {
+  const L = App.state();
+  if (!L || !App.store.lock) return;
+  // Choosing a file or a place to send a copy covers the page on some phones. That is not leaving.
+  const after = App.picking ? Math.max(2, L.settings.lockAfter) : L.settings.lockAfter;
+  const quiet = Date.now() - (hiddenAt || touched), limit = hiddenAt ? after : Math.max(5, after);
+  if (quiet >= limit * 60000) App.store.shut();
+}
+for (const e of ['pointerdown', 'keydown', 'wheel', 'touchmove']) window.addEventListener(e, () => { touched = Date.now(); }, { passive: true });
+setInterval(lockIfLeft, 10000);
 
 document.getElementById('settings').addEventListener('click', openSettings);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  lockIfLeft();
   if (document.hidden) return;
+  hiddenAt = 0; touched = Date.now(); App.picking = false;
   if (C.iso(new Date()) !== App.today && !card.open) draw();
   App.store.refresh();
 });
@@ -71,7 +110,7 @@ if (!laptop && 'serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { newer = running; });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) worker?.update().catch(() => { /* no connection right now */ });
-    else if (newer && App.state().started && !card.open && !App.draft?.amount) location.reload();
+    else if (newer && (!App.state() || App.state().started) && !App.code && !card.open && !App.draft?.amount) location.reload();
   });
 }
 

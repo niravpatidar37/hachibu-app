@@ -116,7 +116,7 @@ App.pages.setup = () => {
     navigator.standalone === false && h('section', { class: 'part next', style: 'margin-bottom:22px' }, h('h2', null, 'First, put Hachibu on your home screen'),
       h('p', null, 'Tap Share, then Add to Home Screen, and leave Open as Web App on. If you don’t see Share, it is in Safari’s page menu.'),
       h('p', null, 'Then open Hachibu from its new icon and fill this in there. What you type in Safari doesn’t carry over.')),
-    lead('The first page of your ledger', 'Five minutes now, two minutes an evening after that. Everything here can be changed later, and it all stays on this device.'),
+    lead('The first page of your ledger', 'Five minutes now, two minutes an evening after that. Everything here can be changed later. It stays on this device, behind a passcode you choose at the end.'),
     h('div', { class: 'line', style: 'padding:0 6px 14px;gap:0 8px' }, h('span', null, 'Have a ledger already?'), h('button', { type: 'button', class: 'quiet', onclick: () => file.click() }, 'Restore a copy'), file),
     part('How much money is coming in?', pay, h('div', { class: 'grid2', style: 'margin-top:20px' }, field('Yearly salary before tax', gross, 'Only used to work out what home a lender would agree to.'), field('Province or territory', prov, 'Price tags here leave out the tax. The app adds it back.'))),
     part('What goes out every month, no matter what?', h('p', { class: 'sub' }, 'Your share, if you split them. Leave a line blank to skip it.'), bills, h('h3', { style: 'margin:24px 0 10px' }, 'Subscriptions'), subs),
@@ -129,6 +129,7 @@ App.pages.setup = () => {
 };
 
 // ---------- settings ----------
+const TINTS = [['green', 'Ledger green'], ['blue', 'Indigo'], ['plum', 'Plum'], ['clay', 'Clay'], ['grey', 'Graphite']];
 async function openSettings() {
   const L = App.state(), S = L.settings;
   const raise = h('input', { type: 'checkbox', checked: true });
@@ -137,7 +138,8 @@ async function openSettings() {
   const prov = h('select', null, C.PROVINCES.map((p) => h('option', { value: p.id, selected: p.id === S.province }, p.name)));
   const out = h('b', null, S.savePct + '%');
   const slide = range({ min: 5, max: 70, value: S.savePct, 'aria-label': 'Percent set aside', oninput: () => { out.textContent = slide.value + '%'; } });
-  const theme = choices([['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], S.theme, (v) => change((X) => { X.settings.theme = v; }), 'Colours');
+  const tint = choices(TINTS.map(([id, name]) => [id, [h('i', { class: 'dot', 'data-tint': id }), name]]), S.tint, (v) => change((X) => { X.settings.tint = v; }), 'Colour');
+  const theme = choices([['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], S.theme, (v) => change((X) => { X.settings.theme = v; }), 'Light or dark');
   const where = h('p', { class: 'sub small' });
   if (App.store.mode === 'disk') fetch('/api/where').then((r) => r.json()).then((x) => { where.textContent = `Saved on this PC in ${x.folder}. A copy is kept for each day you write.`; }).catch(() => {});
   else where.textContent = 'Saved on this device only. If the device is lost or its browser data is cleared, the ledger goes with it, so save a copy somewhere else now and then.';
@@ -153,37 +155,62 @@ async function openSettings() {
         Object.assign(X.settings, { pay: p, livingBase: isRaise ? old : usual, savePct: Number(slide.value), province: prov.value });
       }, 'Plan changed.');
     }, h('h2', null, 'Pay'), pay, raiseRow, field('Set aside from each cheque', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, out)), field('Province or territory', prov), h('button', { class: 'go' }, 'Save the plan')),
-    h('h2', { style: 'margin-top:28px' }, 'Colours'), theme,
+    h('h2', { style: 'margin-top:28px' }, 'Colours'), tint, theme,
+    lockPart(),
     h('h2', { style: 'margin-top:28px' }, 'Your data'), where,
+    h('p', { class: 'sub small' }, copyOpensWith()),
     h('div', { class: 'line' }, h('button', { type: 'button', class: 'alt', onclick: download }, 'Download a copy'), h('button', { type: 'button', class: 'alt', onclick: () => file.click() }, 'Restore a copy'), file,
       h('button', { type: 'button', class: 'quiet', onclick: startOver }, 'Start over')),
     h('p', { class: 'sub small' }, 'A tool for keeping your own books, not financial advice. Rules and limits were checked in December 2026.'),
   ]);
 }
+const copyOpensWith = () => (!App.store.lock ? 'A copy can be read by anyone who gets the file.'
+  : App.store.lock.strong ? 'A copy is locked too. It opens with your passcode or your recovery code.'
+  : 'A copy is locked too. It opens only with your recovery code, because a short passcode is easy to guess for whoever gets the file.');
 // Saving a copy also tells the reminder to rest for a month.
 async function download() {
-  const saved = () => { if (App.store.mode === 'browser' && App.state().started) App.store.mutate((L) => { L.nextCopy = C.addDays(App.today, 30); }); };
-  const copy = new File([JSON.stringify(App.state(), null, 1)], `hachibu-${App.today}.json`, { type: 'application/json' });
+  const saved = () => { if (App.store.mode === 'browser') App.store.mutate((L) => { if (L.started) L.nextCopy = C.addDays(App.today, 30); }); };
+  App.picking = true;
+  const copy = new File([await App.store.copy()], `hachibu-${App.today}.json`, { type: 'application/json' });
   // On a phone the share sheet can put the copy in Files, Drive or an email.
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [copy] })) {
     if (await navigator.share({ files: [copy] }).then(() => true, () => false)) saved(); // false: closed without choosing
+    App.picking = false;
     return;
   }
   const a = h('a', { href: URL.createObjectURL(copy), download: copy.name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  App.picking = false;
   saved();
 }
 function copyPicker() {
-  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: () => { if (file.files[0]) restore(file.files[0]); file.value = ''; } });
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onclick: () => { App.picking = true; }, oncancel: () => { App.picking = false; }, onchange: () => { App.picking = false; if (file.files[0]) restore(file.files[0]); file.value = ''; } });
   return file;
 }
 const swap = (L, doc) => { for (const k of Object.keys(L)) delete L[k]; Object.assign(L, doc); };
 async function restore(f) {
   let doc = null;
   try { doc = JSON.parse(await f.text()); } catch { /* not JSON */ }
+  if (!App.state()) return; // locked while the file was being picked
+  if (doc?.box && Array.isArray(doc.lock?.keys)) { lockedCopyCard(doc); return; }
   if (!doc || !doc.v || !Array.isArray(doc.entries) || !doc.settings) { toast('That file is not a Hachibu ledger.'); return; }
-  const use = () => { localStorage.removeItem(FIRST); closeCard(); change((L) => swap(L, { ...C.newLedger(), ...doc }), 'Copy restored.'); };
+  useCopy(doc);
+}
+// The lock belongs to a device, not to a copy: what comes out is kept behind the passcode used here.
+function lockedCopyCard(doc) {
+  const either = doc.lock.keys.length > 1, oops = alertLine(), go_ = h('button', { class: 'go' }, 'Open the copy');
+  const box = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 200 });
+  openCard('This copy is locked', [form(async () => {
+    const text = await busy(go_, 'Opening…', () => Vault.openWith(doc, box.value).catch(() => null));
+    if (text && App.state()) { useCopy(JSON.parse(text)); return; }
+    oops.textContent = either ? 'That does not open this copy.' : 'That is not the recovery code for this copy.';
+    box.select();
+  }, field(either ? 'Its passcode or recovery code' : 'Its recovery code', box, 'The one from the device it was made on.'), oops, go_)]);
+}
+function useCopy(doc) {
+  const settings = { ...C.newLedger().settings, ...doc.settings, open: App.state().settings.open, lockAfter: App.state().settings.lockAfter };
+  const use = () => { localStorage.removeItem(FIRST); closeCard(); change((L) => swap(L, { ...C.newLedger(), ...doc, settings }), 'Copy restored.'); };
   if (!App.state().started) { use(); return; } // nothing here to replace yet
   openCard('Replace what is here?', [h('p', null, `The copy has ${count(doc.entries.length, 'line')}. The ledger open now has ${count(App.state().entries.length, 'line')} and will be replaced.`),
     h('div', { class: 'line' }, h('button', { type: 'button', class: 'go', onclick: use }, 'Replace it'), h('button', { type: 'button', class: 'alt', onclick: closeCard }, 'Keep what is here'))]);

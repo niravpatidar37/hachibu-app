@@ -111,7 +111,7 @@
   function newLedger() {
     return {
       v: 1, started: null,
-      settings: { province: 'ON', pay: { every: '2weeks', amount: 0, date: null, days: [15, 31] }, livingBase: 0, savePct: 20, extra: 0, opening: 0, theme: 'auto' },
+      settings: { province: 'ON', pay: { every: '2weeks', amount: 0, date: null, days: [15, 31] }, livingBase: 0, savePct: 20, extra: 0, opening: 0, theme: 'auto', tint: 'green', lockAfter: 2, open: false },
       bills: [], yearly: [], debts: [], months: {}, entries: [], quiet: [], skipTo: null, nextCopy: null,
       savings: [], extraIn: [], wants: [], sell: [], lean: null, leanPast: [],
       invest: { value: 0, notes: {}, tips: [], letter: null, falls: [] },

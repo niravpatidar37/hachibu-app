@@ -1,6 +1,6 @@
-/* Three inks and a highlighter: green is the printed form, blue is your pen, red is the stamp
-   that says "done", yellow is the marker that says "look here". The number you live by is
-   chalked on a green board; everything else is paper. */
+/* Three inks and a highlighter: the printed form has the colour you pick (green unless you say
+   otherwise), blue is your pen, red is the stamp that says "done", yellow is the marker that says
+   "look here". The number you live by is chalked on a board; everything else is paper. */
 @layer base, layout, parts, states;
 
 @font-face { font-family: Print; font-weight: 400; src: url(fonts/print-400.woff2) format("woff2"); font-display: swap; }
@@ -11,29 +11,37 @@
 
 :root {
   color-scheme: light dark;
-  --desk: light-dark(#e3ece6, #101c17);
-  --sheet: light-dark(#fbfdfb, #1a2b24);
-  --well: light-dark(#eef4f0, #22372e);
-  --rule: light-dark(#cfded6, #31493e);
-  --rule-2: light-dark(#7d9f90, #6b9180);
-  --print: light-dark(#1b5a46, #a8d8c2);
-  --on-print: light-dark(#ffffff, #10231b);
-  --ink: light-dark(#15291f, #ecf4f0);
-  --ink-2: light-dark(#4a6358, #a9c0b5);
+  --h: 165; --c: 1;
+  --desk: light-dark(oklch(.935 calc(.012 * var(--c)) var(--h)), oklch(.213 calc(.02 * var(--c)) var(--h)));
+  --sheet: light-dark(oklch(.992 calc(.003 * var(--c)) var(--h)), oklch(.271 calc(.026 * var(--c)) var(--h)));
+  --well: light-dark(oklch(.962 calc(.008 * var(--c)) var(--h)), oklch(.316 calc(.031 * var(--c)) var(--h)));
+  --rule: light-dark(oklch(.887 calc(.019 * var(--c)) var(--h)), oklch(.382 calc(.035 * var(--c)) var(--h)));
+  --rule-2: light-dark(oklch(.673 calc(.044 * var(--c)) var(--h)), oklch(.623 calc(.049 * var(--c)) var(--h)));
+  --print: light-dark(oklch(.422 calc(.072 * var(--c)) var(--h)), oklch(.842 calc(.059 * var(--c)) var(--h)));
+  --on-print: light-dark(#ffffff, oklch(.237 calc(.03 * var(--c)) var(--h)));
+  --ink: light-dark(oklch(.26 calc(.032 * var(--c)) var(--h)), oklch(.96 calc(.01 * var(--c)) var(--h)));
+  --ink-2: light-dark(oklch(.476 calc(.035 * var(--c)) var(--h)), oklch(.787 calc(.029 * var(--c)) var(--h)));
+  --board: light-dark(oklch(.367 calc(.06 * var(--c)) var(--h)), oklch(.368 calc(.052 * var(--c)) var(--h)));
+  --chalk: #f7f9f5;
+  --chalk-2: oklch(.848 calc(.036 * var(--c)) var(--h));
+  --need: light-dark(oklch(.642 calc(.077 * var(--c)) var(--h)), oklch(.665 calc(.076 * var(--c)) var(--h)));
+  --bill: light-dark(oklch(.786 calc(.049 * var(--c)) var(--h)), oklch(.835 calc(.05 * var(--c)) var(--h)));
+  --shade: oklch(.2 calc(.03 * var(--c)) var(--h));
   --pen: light-dark(#223f8f, #c3d4ff);
   --stamp: light-dark(#c93520, #ff8a70);
   --mark: light-dark(#ffe27a, #5f5216);
   --on-mark: light-dark(#2b2500, #fff3b5);
-  --board: light-dark(#17493a, #20483a);
-  --chalk: #f3f8f0;
-  --chalk-2: #b9d5c7;
-  --need: light-dark(#5b9c83, #74b59c);
   --want: light-dark(#e6bd38, #e0b93f);
-  --bill: light-dark(#9cc4b3, #4f8671);
   --sans: Print, "Segoe UI", system-ui, sans-serif;
   --hand: Pen, "Segoe Print", cursive;
   --spring: linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
 }
+/* The colour of the printed form, picked in Settings: a hue, and how strong it is. */
+[data-tint="green"] { --h: 165; --c: 1; }
+[data-tint="blue"] { --h: 262; --c: 1.2; }
+[data-tint="plum"] { --h: 335; --c: 1.25; }
+[data-tint="clay"] { --h: 42; --c: 1.15; }
+[data-tint="grey"] { --h: 255; --c: .22; }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
@@ -94,6 +102,7 @@
   .hand { font-family: var(--hand); color: var(--pen); }
   .mark { background: var(--mark); color: var(--on-mark); padding: .02em .35em; border-radius: .3em; box-decoration-break: clone; -webkit-box-decoration-break: clone;
     & .amt, & .amt i { color: inherit; } }
+  .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-inline-end: 8px; vertical-align: -1px; background: oklch(.6 calc(.095 * var(--c)) var(--h)); box-shadow: 0 0 0 2px var(--sheet); }
   .oops { color: var(--stamp); font-weight: 500; font-size: .9375rem; &:empty { display: none; } }
 
   /* the board */
@@ -111,6 +120,17 @@
   .bowl { width: min(250px, 42cqi); flex: none; & text { font: 500 12px var(--sans); fill: var(--chalk-2); } }
   @container (max-width: 420px) { .bowl { width: 136px; & text { font-size: 19px; } } .now { gap: 10px; } }
 
+  /* the lock */
+  .gate { max-width: 560px; margin-inline: auto; & h1 + .sub { margin-top: 6px; } & form > * + * { margin-top: 18px; } & .sub + form { margin-top: 20px; } & > .code { margin-block: 20px 16px; } & > .alt + .sub { margin-top: 16px; } & > .tick { margin-block: 10px 14px; } }
+  .cover { background: var(--board); color: var(--chalk); padding: 40px 34px 34px;
+    & .stamp.done { --s: 76px; color: #ff9a84; border-color: #ff9a84; margin-bottom: 18px; }
+    & form { margin-top: 20px; }
+    & .quiet { color: var(--chalk); }
+    & .oops { color: #ffc2b4; }
+    & .go { background: var(--chalk); color: #1d2420; &:hover:not(:disabled) { background: #fff; } } }
+  .dots { -webkit-text-security: disc; }
+  .code { font: 600 1.75rem/1.55 var(--hand); color: var(--pen); letter-spacing: .05em; text-align: center; background: var(--well); border-radius: 18px; padding: 14px 10px; user-select: all; & span { display: block; } }
+
   /* buttons */
   .go, .alt, .quiet { min-height: 46px; border-radius: 999px; font-weight: 700; text-align: center; transition: background-color .15s, color .15s;
     @media (prefers-reduced-motion: no-preference) { transition: background-color .15s, color .15s, scale .35s var(--spring); &:active { scale: .95; } } }
@@ -124,7 +144,7 @@
 
   /* fields */
   .field { display: block; & > span:first-child { display: block; font-weight: 500; } & > small { display: block; color: var(--ink-2); font-size: .875rem; margin-top: 6px; } & > span:first-child + * { margin-top: 6px; } }
-  input:is([type="text"], [type="date"], [type="month"]), select, textarea { width: 100%; min-height: 48px; background: var(--well); border: 1.5px solid transparent; border-radius: 14px; padding: 8px 14px; font-family: var(--hand); font-size: 1.1875rem; color: var(--pen);
+  input:is([type="text"], [type="password"], [type="date"], [type="month"]), select, textarea { width: 100%; min-height: 48px; background: var(--well); border: 1.5px solid transparent; border-radius: 14px; padding: 8px 14px; font-family: var(--hand); font-size: 1.1875rem; color: var(--pen);
     &:focus { outline: none; border-color: var(--pen); background: var(--sheet); }
     &.bad { border-color: var(--stamp); } }
   select { font-family: var(--sans); font-size: 1rem; color: var(--ink); & option { background: var(--sheet); color: var(--ink); } }
@@ -221,17 +241,17 @@
     & > div { padding: 0 16px 18px; }
     &::details-content { block-size: 0; overflow: clip; @media (prefers-reduced-motion: no-preference) { transition: block-size .3s, content-visibility .3s; transition-behavior: allow-discrete; } }
     &[open]::details-content { block-size: auto; }
-    & :is(input:is([type="text"], [type="date"], [type="month"]), textarea, select) { background: var(--sheet); } }
+    & :is(input:is([type="text"], [type="password"], [type="date"], [type="month"]), textarea, select) { background: var(--sheet); } }
 }
 
 @layer states {
   /* cards that open on top */
-  dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; border: 0; background: var(--sheet); color: var(--ink); padding: 26px 28px 28px; border-radius: 30px; box-shadow: 0 24px 70px rgb(8 28 20 / .32); opacity: 0;
+  dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; border: 0; background: var(--sheet); color: var(--ink); padding: 26px 28px 28px; border-radius: 30px; box-shadow: 0 24px 70px color-mix(in oklab, var(--shade) 32%, transparent); opacity: 0;
     transition: opacity .2s, display .2s, overlay .2s; transition-behavior: allow-discrete;
     @media (prefers-reduced-motion: no-preference) { translate: 0 26px; transition: opacity .2s, translate .45s var(--spring), display .2s, overlay .2s; transition-behavior: allow-discrete; }
     &[open] { opacity: 1; translate: 0 0; @starting-style { opacity: 0; @media (prefers-reduced-motion: no-preference) { translate: 0 40px; } } }
-    &::backdrop { background: rgb(8 28 20 / 0); transition: background-color .2s, display .2s, overlay .2s; transition-behavior: allow-discrete; }
-    &[open]::backdrop { background: rgb(8 28 20 / .5); @starting-style { background: rgb(8 28 20 / 0); } }
+    &::backdrop { background: color-mix(in oklab, var(--shade) 0%, transparent); transition: background-color .2s, display .2s, overlay .2s; transition-behavior: allow-discrete; }
+    &[open]::backdrop { background: color-mix(in oklab, var(--shade) 50%, transparent); @starting-style { background: color-mix(in oklab, var(--shade) 0%, transparent); } }
     & h1 { padding-inline-end: 64px; }
     & form > * + * { margin-top: 18px; }
     & .x { position: absolute; top: 18px; right: 20px; } }
@@ -256,7 +276,7 @@
     .home { & > div { display: contents; } & .part + .part { margin-top: 0; } & .hero { order: -3; } & #next { order: -2; } & #habits { order: 1; } }
     .top { grid-template-columns: 1fr auto; padding-inline: 16px; }
     #sheet { padding-inline: 10px; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
-    #tabs { position: fixed; inset: auto 10px calc(10px + env(safe-area-inset-bottom)); z-index: 5; justify-content: space-between; box-shadow: 0 8px 30px rgb(8 28 20 / .22); & button { flex: 1; min-height: 50px; padding: 8px 4px; font-size: .9375rem; } }
+    #tabs { position: fixed; inset: auto 10px calc(10px + env(safe-area-inset-bottom)); z-index: 5; justify-content: space-between; box-shadow: 0 8px 30px color-mix(in oklab, var(--shade) 22%, transparent); & button { flex: 1; min-height: 50px; padding: 8px 4px; font-size: .9375rem; } }
     .part { border-radius: 24px; padding: 20px 18px 22px; }
     .hero { padding: 24px 20px; }
     .toast { bottom: calc(88px + env(safe-area-inset-bottom)); }
