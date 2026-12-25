@@ -44,7 +44,19 @@ const HABITS = [
 ];
 function stamp(text, done, fresh) {
   const lines = text.length === 4 ? [text.slice(0, 2), h('br'), text.slice(2)] : text.length === 2 ? [text[0], h('br'), text[1]] : [text];
-  return h('span', { class: 'stamp' + (done ? ' done' : '') + (fresh ? ' fresh' : ''), 'aria-hidden': 'true' }, lines);
+  return h('span', { class: 'stamp' + (text.length === 3 ? ' three' : '') + (done ? ' done' : '') + (fresh ? ' fresh' : ''), 'aria-hidden': 'true' }, lines);
+}
+
+// Eight parts out of ten: what the name means, and the whole idea of the app.
+const eightParts = () => h('div', { class: 'parts', role: 'img', 'aria-label': 'Ten parts: two put away, eight to live on' }, Array.from({ length: 10 }, (_, i) => h('i', { class: i < 2 ? 'away' : null })));
+function nameCard() {
+  const L = App.state(), pct = L && L.started ? L.settings.savePct : 20;
+  openCard('Hachibu means eight parts out of ten', [
+    h('div', { class: 'promise' }, stamp('八分', true), h('p', null, '八, hachi, is eight. 分, bu, is a tenth. In Okinawa people say ', h('b', null, 'hara hachi bu'), ' before a meal: eat until you are eight parts full, then stop.')),
+    eightParts(),
+    h('p', null, 'This app does that with a paycheque. Two parts go away first, on payday, before anything can be spent. You live on the other eight. That is the line on the bowl.'),
+    pct !== 20 && h('p', null, `Yours is set to ${pct}% away and ${100 - pct}% to live on. The habit is the same: stop at the line you chose.`),
+    h('p', { class: 'sub' }, 'Six more habits help you stay under it. Tap any of them on the Today page to see where it comes from.')]);
 }
 
 // ---------- form pieces ----------
@@ -104,11 +116,11 @@ function digitBoxes(value, onchange, label) {
 }
 
 // ---------- cards and messages ----------
-function openCard(title, content) {
+function openCard(title, content, still) { // `still`: something to read first, so no keyboard yet
   const card = document.getElementById('card');
   card.replaceChildren(h('button', { type: 'button', class: 'quiet x', onclick: () => card.close() }, 'Close'), h('h1', { id: 'card-title' }, title), h('div', { class: 'stack', style: 'margin-top:14px' }, content));
   if (!card.open) card.showModal();
-  const first = card.querySelector('input:not([type=checkbox]), textarea');
+  const first = !still && card.querySelector('input:not([type=checkbox], [type=range]), textarea');
   if (first) first.focus();
 }
 const closeCard = () => document.getElementById('card').close();

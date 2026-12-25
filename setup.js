@@ -5,21 +5,24 @@ const EVERY = [['2weeks', 'Every two weeks'], ['twice', 'Twice a month'], ['week
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 const nth = (d) => (d === 31 ? 'last day' : d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th'));
 
-function payEditor(pay, changed) {
+const PAYDAY = { how: 'How often you are paid', amount: 'One paycheque, after tax', hint: 'What lands in your account. If it changes, use a low one.', date: 'Any payday, past or next', one: 'Payday', two: ['First payday', 'Second payday'] };
+// Also used for a loan, with other words. With `none` it can say there is no regular payment, and reads as false.
+function payEditor(pay, changed, say = PAYDAY) {
   const p = { every: pay.every, days: (pay.days || [15, 31]).slice(), date: pay.date };
   const amount = moneyBox(pay.amount, { oninput: () => changed() });
-  const slot = h('div');
+  const slot = h('div'), both = h('div', { class: 'grid2' }, field(say.amount, amount, say.hint), slot);
   const pick = (i, label) => field(label, h('select', { onchange: (e) => { p.days[i] = Number(e.target.value); changed(); } }, DAYS.map((d) => h('option', { value: d, selected: d === p.days[i] }, nth(d)))));
   function days() {
-    if (p.every === 'week' || p.every === '2weeks') slot.replaceChildren(field('Any payday, past or next', h('input', { type: 'date', value: p.date || '', onchange: (e) => { p.date = e.target.value; e.target.classList.remove('bad'); changed(); } })));
-    else if (p.every === 'twice') { if (p.days.length < 2) p.days = [15, 31]; slot.replaceChildren(h('div', { class: 'grid2' }, pick(0, 'First payday'), pick(1, 'Second payday'))); }
-    else { p.days = p.days.slice(0, 1); slot.replaceChildren(pick(0, 'Payday')); }
+    both.hidden = p.every === 'none';
+    if (p.every === 'week' || p.every === '2weeks') slot.replaceChildren(field(say.date, h('input', { type: 'date', value: p.date || '', onchange: (e) => { p.date = e.target.value; e.target.classList.remove('bad'); changed(); } })));
+    else if (p.every === 'twice') { if (p.days.length < 2) p.days = [15, 31]; slot.replaceChildren(h('div', { class: 'grid2' }, pick(0, say.two[0]), pick(1, say.two[1]))); }
+    else { p.days = p.days.slice(0, 1); slot.replaceChildren(pick(0, say.one)); }
   }
   days();
   const el = h('div', { class: 'stack' },
-    choices(EVERY, p.every, (v) => { p.every = v; days(); changed(); }, 'How often you are paid'),
-    h('div', { class: 'grid2' }, field('One paycheque, after tax', amount, 'What lands in your account. If it changes, use a low one.'), slot));
+    choices(say.none ? [...EVERY, ['none', say.none]] : EVERY, p.every, (v) => { p.every = v; days(); changed(); }, say.how), both);
   el.read = () => {
+    if (p.every === 'none') return false;
     const n = amount.read();
     const byDate = p.every === 'week' || p.every === '2weeks';
     if (byDate && !p.date) { slot.querySelector('input').classList.add('bad'); return null; }
@@ -116,12 +119,13 @@ App.pages.setup = () => {
     navigator.standalone === false && h('section', { class: 'part next', style: 'margin-bottom:22px' }, h('h2', null, 'First, put Hachibu on your home screen'),
       h('p', null, 'Tap Share, then Add to Home Screen, and leave Open as Web App on. If you don’t see Share, it is in Safari’s page menu.'),
       h('p', null, 'Then open Hachibu from its new icon and fill this in there. What you type in Safari doesn’t carry over.')),
-    lead('The first page of your ledger', 'Five minutes now, two minutes an evening after that. Everything here can be changed later. It stays on this device, behind a passcode you choose at the end.'),
+    lead('The first page of your ledger', 'Hachibu means eight parts out of ten. Put two parts of every paycheque away first, and live on the other eight.'),
+    h('div', { style: 'padding:0 6px 16px' }, eightParts(), h('p', { class: 'sub', style: 'margin-top:12px' }, 'Five minutes now, two minutes an evening after that. Everything here can be changed later. It stays on this device, behind a passcode you choose at the end.')),
     h('div', { class: 'line', style: 'padding:0 6px 14px;gap:0 8px' }, h('span', null, 'Have a ledger already?'), h('button', { type: 'button', class: 'quiet', onclick: () => file.click() }, 'Restore a copy'), file),
     part('How much money is coming in?', pay, h('div', { class: 'grid2', style: 'margin-top:20px' }, field('Yearly salary before tax', gross, 'Only used to work out what home a lender would agree to.'), field('Province or territory', prov, 'Price tags here leave out the tax. The app adds it back.'))),
-    part('What goes out every month, no matter what?', h('p', { class: 'sub' }, 'Your share, if you split them. Leave a line blank to skip it.'), bills, h('h3', { style: 'margin:24px 0 10px' }, 'Subscriptions'), subs),
+    part('What goes out every month, no matter what?', h('p', { class: 'sub' }, 'Your share, if you split them. Leave a line blank to skip it. A car loan or a card debt has its own place in the Ledger, where it counts itself down.'), bills, h('h3', { style: 'margin:24px 0 10px' }, 'Subscriptions'), subs),
     part('How much do you want to save?', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, pctOut), out,
-      h('p', { class: 'sub small', style: 'margin-top:10px' }, '20% is the old advice: stop eating when you are 80% full. If that is not possible yet, start smaller and add a little each month.')),
+      h('p', { class: 'sub small', style: 'margin-top:10px' }, '20% is the hachibu way: stop at eight parts out of ten. If that is not possible yet, start smaller and add a little each month.')),
     part('Where do you stand, and where are you going?', h('div', { class: 'grid2' },
       field('Your age', age), field('Savings today', cashNow), field('Investments today', invested, 'TFSA, RRSP, FHSA, shares.'), field('I want to stop working by', freeAge)),
       h('label', { class: 'tick', style: 'margin-top:14px' }, wantsHome, 'I want to buy a home by the age of', h('span', { style: 'width:76px' }, homeAge))),
@@ -129,7 +133,8 @@ App.pages.setup = () => {
 };
 
 // ---------- settings ----------
-const TINTS = [['green', 'Ledger green'], ['blue', 'Indigo'], ['plum', 'Plum'], ['clay', 'Clay'], ['grey', 'Graphite']];
+const TINTS = [['blue', 'Indigo'], ['plum', 'Aubergine'], ['clay', 'Persimmon'], ['grey', 'Sumi ink'], ['matcha', 'Matcha']];
+const tintOf = (id) => (TINTS.some(([x]) => x === id) ? id : TINTS[0][0]); // the green of older versions is gone
 async function openSettings() {
   const L = App.state(), S = L.settings;
   const raise = h('input', { type: 'checkbox', checked: true });
@@ -138,7 +143,7 @@ async function openSettings() {
   const prov = h('select', null, C.PROVINCES.map((p) => h('option', { value: p.id, selected: p.id === S.province }, p.name)));
   const out = h('b', null, S.savePct + '%');
   const slide = range({ min: 5, max: 70, value: S.savePct, 'aria-label': 'Percent set aside', oninput: () => { out.textContent = slide.value + '%'; } });
-  const tint = choices(TINTS.map(([id, name]) => [id, [h('i', { class: 'dot', 'data-tint': id }), name]]), S.tint, (v) => change((X) => { X.settings.tint = v; }), 'Colour');
+  const tint = choices(TINTS.map(([id, name]) => [id, [h('i', { class: 'dot', 'data-tint': id }), name]]), tintOf(S.tint), (v) => change((X) => { X.settings.tint = v; }), 'Colour');
   const theme = choices([['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], S.theme, (v) => change((X) => { X.settings.theme = v; }), 'Light or dark');
   const where = h('p', { class: 'sub small' });
   if (App.store.mode === 'disk') fetch('/api/where').then((r) => r.json()).then((x) => { where.textContent = `Saved on this PC in ${x.folder}. A copy is kept for each day you write.`; }).catch(() => {});

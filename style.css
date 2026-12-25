@@ -1,6 +1,6 @@
-/* Three inks and a highlighter: the printed form has the colour you pick (green unless you say
-   otherwise), blue is your pen, red is the stamp that says "done", yellow is the marker that says
-   "look here". The number you live by is chalked on a board; everything else is paper. */
+/* Japanese stationery: one warm paper, indigo ink for the printed form (or another you pick), blue
+   for your own pen, red for the stamp that says "done", yellow for the marker that says "look
+   here". The number you live by is chalked on a board; everything else is paper. */
 @layer base, layout, parts, states;
 
 @font-face { font-family: Print; font-weight: 400; src: url(fonts/print-400.woff2) format("woff2"); font-display: swap; }
@@ -11,21 +11,21 @@
 
 :root {
   color-scheme: light dark;
-  --h: 165; --c: 1;
-  --desk: light-dark(oklch(.935 calc(.012 * var(--c)) var(--h)), oklch(.213 calc(.02 * var(--c)) var(--h)));
-  --sheet: light-dark(oklch(.992 calc(.003 * var(--c)) var(--h)), oklch(.271 calc(.026 * var(--c)) var(--h)));
-  --well: light-dark(oklch(.962 calc(.008 * var(--c)) var(--h)), oklch(.316 calc(.031 * var(--c)) var(--h)));
-  --rule: light-dark(oklch(.887 calc(.019 * var(--c)) var(--h)), oklch(.382 calc(.035 * var(--c)) var(--h)));
-  --rule-2: light-dark(oklch(.673 calc(.044 * var(--c)) var(--h)), oklch(.623 calc(.049 * var(--c)) var(--h)));
-  --print: light-dark(oklch(.422 calc(.072 * var(--c)) var(--h)), oklch(.842 calc(.059 * var(--c)) var(--h)));
+  --h: 264; --c: 1;
+  --desk: light-dark(oklch(.953 .01 85), oklch(.205 calc(.018 * var(--c)) var(--h)));
+  --sheet: light-dark(oklch(.993 .004 85), oklch(.262 calc(.024 * var(--c)) var(--h)));
+  --well: light-dark(oklch(.965 .008 85), oklch(.31 calc(.03 * var(--c)) var(--h)));
+  --rule: light-dark(oklch(.894 .012 85), oklch(.38 calc(.034 * var(--c)) var(--h)));
+  --rule-2: light-dark(oklch(.675 calc(.035 * var(--c)) var(--h)), oklch(.625 calc(.046 * var(--c)) var(--h)));
+  --print: light-dark(oklch(.4 calc(.11 * var(--c)) var(--h)), oklch(.84 calc(.065 * var(--c)) var(--h)));
   --on-print: light-dark(#ffffff, oklch(.237 calc(.03 * var(--c)) var(--h)));
-  --ink: light-dark(oklch(.26 calc(.032 * var(--c)) var(--h)), oklch(.96 calc(.01 * var(--c)) var(--h)));
-  --ink-2: light-dark(oklch(.476 calc(.035 * var(--c)) var(--h)), oklch(.787 calc(.029 * var(--c)) var(--h)));
-  --board: light-dark(oklch(.367 calc(.06 * var(--c)) var(--h)), oklch(.368 calc(.052 * var(--c)) var(--h)));
-  --chalk: #f7f9f5;
-  --chalk-2: oklch(.848 calc(.036 * var(--c)) var(--h));
-  --need: light-dark(oklch(.642 calc(.077 * var(--c)) var(--h)), oklch(.665 calc(.076 * var(--c)) var(--h)));
-  --bill: light-dark(oklch(.786 calc(.049 * var(--c)) var(--h)), oklch(.835 calc(.05 * var(--c)) var(--h)));
+  --ink: light-dark(oklch(.255 calc(.032 * var(--c)) var(--h)), oklch(.96 calc(.008 * var(--c)) var(--h)));
+  --ink-2: light-dark(oklch(.47 calc(.034 * var(--c)) var(--h)), oklch(.79 calc(.026 * var(--c)) var(--h)));
+  --board: light-dark(oklch(.345 calc(.095 * var(--c)) var(--h)), oklch(.355 calc(.08 * var(--c)) var(--h)));
+  --chalk: #fbf9f4;
+  --chalk-2: oklch(.85 calc(.04 * var(--c)) var(--h));
+  --need: light-dark(oklch(.62 calc(.1 * var(--c)) var(--h)), oklch(.67 calc(.09 * var(--c)) var(--h)));
+  --bill: light-dark(oklch(.79 calc(.06 * var(--c)) var(--h)), oklch(.835 calc(.055 * var(--c)) var(--h)));
   --shade: oklch(.2 calc(.03 * var(--c)) var(--h));
   --pen: light-dark(#223f8f, #c3d4ff);
   --stamp: light-dark(#c93520, #ff8a70);
@@ -36,12 +36,12 @@
   --hand: Pen, "Segoe Print", cursive;
   --spring: linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
 }
-/* The colour of the printed form, picked in Settings: a hue, and how strong it is. */
-[data-tint="green"] { --h: 165; --c: 1; }
-[data-tint="blue"] { --h: 262; --c: 1.2; }
-[data-tint="plum"] { --h: 335; --c: 1.25; }
-[data-tint="clay"] { --h: 42; --c: 1.15; }
-[data-tint="grey"] { --h: 255; --c: .22; }
+/* The ink of the printed form, picked in Settings: a hue, and how strong it is. The paper stays. */
+[data-tint="blue"] { --h: 264; --c: 1; }
+[data-tint="plum"] { --h: 325; --c: .95; }
+[data-tint="clay"] { --h: 38; --c: .85; }
+[data-tint="grey"] { --h: 70; --c: .12; }
+[data-tint="matcha"] { --h: 142; --c: .72; }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
@@ -66,6 +66,7 @@
   .top, #sheet { width: min(1120px, 100%); margin-inline: auto; padding-inline: 20px; }
   .top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding-block: max(16px, env(safe-area-inset-top)) 16px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 1.125rem;
+    & button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 10px; min-height: 44px; border-radius: 14px; &:hover b { text-decoration: underline; text-underline-offset: 4px; } &:focus-visible { outline: 3px solid var(--pen); outline-offset: 3px; } }
     & #when { color: var(--ink-2); font-size: .9375rem; } }
   .top > #settings { justify-self: end; }
   #tabs { position: relative; display: flex; gap: 2px; padding: 5px; border-radius: 999px; background: var(--sheet); view-transition-name: tabs;
@@ -102,7 +103,7 @@
   .hand { font-family: var(--hand); color: var(--pen); }
   .mark { background: var(--mark); color: var(--on-mark); padding: .02em .35em; border-radius: .3em; box-decoration-break: clone; -webkit-box-decoration-break: clone;
     & .amt, & .amt i { color: inherit; } }
-  .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-inline-end: 8px; vertical-align: -1px; background: oklch(.6 calc(.095 * var(--c)) var(--h)); box-shadow: 0 0 0 2px var(--sheet); }
+  .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-inline-end: 8px; vertical-align: -1px; background: oklch(.47 calc(.12 * var(--c)) var(--h)); box-shadow: 0 0 0 2px var(--sheet); }
   .oops { color: var(--stamp); font-weight: 500; font-size: .9375rem; &:empty { display: none; } }
 
   /* the board */
@@ -202,6 +203,7 @@
   /* stamps */
   .stamp { --s: 50px; width: var(--s); height: var(--s); flex: none; border-radius: 50%; display: inline-grid; place-items: center; background: var(--well); color: var(--rule-2); font: 600 calc(var(--s) * .3)/1.06 var(--hand); text-align: center;
     &.done { background: none; border: 2.5px solid var(--stamp); color: var(--stamp); rotate: -7deg; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.6 2.15'/%3E%3C/filter%3E%3Crect width='90' height='90' filter='url(%23n)'/%3E%3C/svg%3E"); }
+    &.three { font-size: calc(var(--s) * .235); }
     &.fresh { @media (prefers-reduced-motion: no-preference) { animation: press .5s var(--spring); } } }
   @keyframes press { from { scale: 1.9; opacity: 0; } }
   .habits { margin-inline: -10px;
@@ -216,6 +218,23 @@
     & button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; place-items: center; width: 100%; height: 100%; min-height: 46px; border-radius: 12px; &:hover { background: var(--rule); } &:focus-visible { outline: 3px solid var(--pen); } }
     & small { position: absolute; top: 3px; left: 6px; font-size: .75rem; line-height: 1.2; color: var(--ink-2); pointer-events: none; }
     & .stamp { --s: 32px; font-size: .9375rem; border-width: 2px; place-self: end; margin: 0 3px 2px 0; } }
+
+  /* the name: ten parts, two put away */
+  .parts { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; max-width: 420px;
+    & i { aspect-ratio: 1; border-radius: 28%; background: var(--need); }
+    & .away { background: repeating-linear-gradient(45deg, var(--rule-2) 0 1.5px, transparent 0 6px); box-shadow: inset 0 0 0 1.5px var(--rule-2); }
+    & .away:nth-child(2) { margin-inline-end: 4px; } }
+
+  /* loans: a daruma waits with one eye until the last payment */
+  .daruma { width: 58px; flex: none; & .paint { transform-box: fill-box; transform-origin: center; @media (prefers-reduced-motion: no-preference) { animation: press .7s .35s var(--spring) both; } } }
+  .promise { display: flex; gap: 20px; align-items: center; & .daruma { width: 96px; } & .stamp { --s: 76px; } & > div, & > p { min-width: 0; } & .figure { margin-bottom: 8px; font-size: clamp(1.75rem, 8.4vw, 3rem); } }
+  @media (max-width: 480px) { .promise { gap: 14px; & .daruma { width: 74px; } } }
+  .debts { margin-inline: -10px;
+    & button { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 14px; align-items: center; width: 100%; padding: 10px; border-radius: 18px; &:hover { background: var(--well); & .bar { background: var(--rule); } } &:focus-visible { outline: 3px solid var(--pen); } }
+    & button > span { flex: 1; min-width: 0; display: grid; gap: 6px; }
+    & .pair { align-items: baseline; } & .amt { font-size: 1.1875rem; } & .bar { height: 10px; } }
+  .ways > li { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 14px; padding-block: 14px; &:not(:last-child) { border-block-end: 1px solid var(--rule); } & p { margin-top: 2px; } & .stamp { margin-top: 2px; } & .quiet { margin-inline-start: -6px; text-align: start; } }
+  details .rows > li, details .ways > li { border-color: var(--rule); }
 
   /* bars, steps, charts */
   .bar { height: 14px; border-radius: 999px; background: var(--well); overflow: hidden; display: flex; & > i { display: block; background: var(--need); } & > .want { background: var(--want); } }
@@ -241,7 +260,10 @@
     & > div { padding: 0 16px 18px; }
     &::details-content { block-size: 0; overflow: clip; @media (prefers-reduced-motion: no-preference) { transition: block-size .3s, content-visibility .3s; transition-behavior: allow-discrete; } }
     &[open]::details-content { block-size: auto; }
-    & :is(input:is([type="text"], [type="password"], [type="date"], [type="month"]), textarea, select) { background: var(--sheet); } }
+  }
+  /* a panel is shaded like fields and light buttons are, so on it they turn white */
+  :is(details, .inset) :is(input:is([type="text"], [type="password"], [type="date"], [type="month"]), textarea, select, .alt, .chip:not([aria-checked="true"], [aria-pressed="true"])) { background: var(--sheet); }
+  :is(details, .inset) :is(.alt, .chip:not([aria-checked="true"], [aria-pressed="true"])):hover { background: var(--rule); }
 }
 
 @layer states {

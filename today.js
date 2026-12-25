@@ -65,7 +65,7 @@ function writePart(L) {
   const boxes = digitBoxes(d.amount, (x) => { d.amount = x; oops.textContent = ''; }, 'How much, in dollars');
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kind of spending' });
   const paint = () => { for (const b of chips.children) b.setAttribute('aria-pressed', String(b.value === d.cat)); };
-  for (const c of C.CATS.filter((x) => x.id !== 'forgotten')) chips.append(h('button', { type: 'button', class: 'chip', value: c.id, onclick: () => { d.cat = c.id; d.picked = true; oops.textContent = ''; paint(); } }, c.name));
+  for (const c of C.CATS.filter((x) => x.id !== 'forgotten' && x.id !== 'debt')) chips.append(h('button', { type: 'button', class: 'chip', value: c.id, onclick: () => { d.cat = c.id; d.picked = true; oops.textContent = ''; paint(); } }, c.name));
   const note = h('input', { type: 'text', id: 'note', maxlength: 80, autocomplete: 'off', placeholder: 'What was it for?', 'aria-label': 'What was it for?', value: d.note, oninput: () => {
     d.note = note.value;
     if (!d.picked) { d.cat = C.guessCat(d.note, App.state()); paint(); }
@@ -118,9 +118,10 @@ function editEntry(e) {
   const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount' });
   const note = h('input', { type: 'text', value: e.note, maxlength: 80 });
   const date = h('input', { type: 'date', value: e.date, max: App.today });
-  const cat = h('select', null, C.CATS.map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));
+  const cat = h('select', null, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));
   const back = h('input', { type: 'checkbox', checked: e.amount < 0 });
   const remove = h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((L) => C.removeEntry(L, e.id), 'Line removed.'); } }, 'Remove this line');
+  if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), '. Removing it puts it back on the loan.'), remove]);
   if (e.src) return openCard(e.note || 'A line', [h('p', null, cash(e.amount), e.src === 'savings' ? ' paid from savings ' : ' paid from its jar ', day(e.date), '. Removing it puts the money back.'), remove]);
   openCard('Change this line', form(() => {
     const n = amount.read();
@@ -150,6 +151,11 @@ function nextPart(L, v) {
       const w = step.want, n = C.daysOfMoney(w.price, v.usualDay);
       return box(['Still want the ', h('span', { class: 'hand' }, w.name), '?'], ['The wait is over. It costs ', cash(w.price), n ? `, or ${count(n, 'day')} of everyday money.` : '.'],
         go_('Let it go', () => change((X) => C.closeWant(X, w.id, 'kept', App.today), `Let go. ${cashText(w.price)} not spent.`)), alt('Buy it', () => buyCard(w)));
+    }
+    case 'freed': {
+      const d = step.debt, end = (keep) => () => { App.freshEye = d.id; change((X) => C.finishDebt(X, d.id, keep, App.today), keep ? `Both eyes. ${cashText(d.pay.amount + d.plus)} now goes to your savings each time instead.` : 'Both eyes. Well done.'); go('ledger', 'debts'); };
+      return h('section', { class: 'part next', id: 'next' }, h('div', { class: 'promise' }, daruma(false), h('div', null, h('h2', null, h('span', { class: 'hand' }, d.name), ' is paid off'), h('p', null, d.pay ? 'Paint the second eye. Your month is used to that payment, so keep it going, to yourself this time.' : 'Paint the second eye.'))),
+        h('div', { class: 'line' }, d.pay && go_('Paint it, and save the payment', end(true)), (d.pay ? alt : go_)(d.pay ? 'Just paint it' : 'Paint it', end(false))));
     }
     case 'catchup': {
       const n = moneyBox(0, { 'aria-label': 'Everything that went out' });

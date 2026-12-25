@@ -37,7 +37,7 @@ function draw() {
 // The colours are remembered outside the ledger too, so the lock screen has them. They say nothing about money.
 function look(L) {
   const root = document.documentElement, was = JSON.parse(localStorage.getItem('hachibu.look') || 'null') || {};
-  const { theme = 'auto', tint = 'green' } = L ? L.settings : was;
+  const { theme = 'auto', tint: id } = L ? L.settings : was, tint = tintOf(id);
   if (theme === 'auto') delete root.dataset.theme; else root.dataset.theme = theme;
   root.dataset.tint = tint;
   if (theme !== was.theme || tint !== was.tint) { try { localStorage.setItem('hachibu.look', JSON.stringify({ theme, tint })); } catch { /* no room; it is only a colour */ } }
@@ -88,6 +88,7 @@ for (const e of ['pointerdown', 'keydown', 'wheel', 'touchmove']) window.addEven
 setInterval(lockIfLeft, 10000);
 
 document.getElementById('settings').addEventListener('click', openSettings);
+document.getElementById('name').addEventListener('click', nameCard);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
   lockIfLeft();

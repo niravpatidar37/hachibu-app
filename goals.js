@@ -30,7 +30,7 @@ function homePart(L, g) {
     h('p', { class: 'sub' }, 'Within reach on your salary'), h('span', { class: 'figure' }, cash(g.reach.price)),
     h('p', null, `By ${g.homeYear} you would have `, cash(round(g.saved.total)), g.saved.refunds ? [' (', cash(round(g.saved.refunds)), ' of it tax refunds)'] : '', '. Keep ', cash(round(g.cushion)), ' for emergencies and ', cash(round(g.forHome)), ' goes to the home.'),
     h('p', null, h('span', { class: 'mark' }, bySalary ? 'Your salary is the limit, not your savings.' : 'Your savings are the limit, not your salary.'), ' ', bySalary ? 'Saving harder barely moves this number. A raise, a second income or less debt does.' : 'Every extra dollar set aside raises this number.'),
-    !H.fhsa && fhsaBox(),
+    debtLine(g), !H.fhsa && fhsaBox(),
     h('div', { class: 'grid2', style: 'margin-top:20px' }, priceForm(H, g),
       slider('Partner’s yearly salary', H.partner, 0, 200000, 5000, (x) => (x ? cashText(x) : 'none'), (x) => setHome({ partner: x }))),
     H.price > 0 && priceVerdict(H, g),
@@ -49,6 +49,11 @@ function homePart(L, g) {
       newBuildPanel(L, g)));
 }
 
+// A lender counts what you still owe on the day you ask.
+function debtLine(g) {
+  if (g.drag > 0) return h('p', null, 'What you still owe then takes ', h('span', { class: 'mark' }, cash(round(g.drag))), ' off the price a lender would agree to.');
+  return g.gone.length ? h('p', { class: 'sub' }, `By then the ${g.gone.map(called).join(' and the ')} will be paid off, so no lender counts ${g.gone.length > 1 ? 'them' : 'it'}.`) : null;
+}
 function fhsaBox() {
   const left = C.daysBetween(App.today, App.today.slice(0, 4) + '-12-31') + 1, soon = left <= 45, room = cashText(C.HOME.fhsaYear);
   return h('div', { class: 'inset stack' }, h('h3', null, soon ? `Open an FHSA in the next ${count(left, 'day')}` : 'Open an FHSA'),
@@ -80,6 +85,7 @@ function newBuildPanel(L, g) {
   return panel('home-new', 'If it is newly built',
     h('p', null, 'First-time buyers get back the 5% GST on a new home, up to $50,000.', on && ' Ontario gives back its 8% too, up to $80,000.', ' The agreement has to be signed before 2031 and the home finished before 2036.'),
     back > 0 && h('p', null, `On a ${cashText(g.price)} home that is `, h('span', { class: 'mark' }, cash(back)), '. ', g.homeYear > 2030 && `Your plan says ${g.homeYear}, which is too late to sign. Signing with a builder by the end of 2030 and moving in when it is finished would still count.`),
+    on && App.today <= '2027-03-31' && h('p', null, 'Owned a home before? If you sign with a builder in Ontario by March 31, 2027, a temporary rebate can give you much the same.'),
     h('p', { class: 'sub small' }, 'You need to be a citizen or permanent resident, and the first to live there. Builders often quote a price with the rebate already taken off, so ask.'));
 }
 
@@ -94,7 +100,7 @@ function freePart(L, g) {
     h('p', { class: 'sub small' }, `Enough is ${cashText(f.target)}. It pays for today’s life, drawing ${g.plan.draw}% a year, on top of CPP and OAS from 65.${L.home.on ? ' Buying the home is counted, and so is not paying rent afterwards. What the home is worth is not.' : ''}`),
     h('div', { class: 'grid2', style: 'margin-top:16px' }, slider('Stop working by', G.free, Math.max(35, Math.ceil(g.age) + 1), 70, 1, String, (x) => setGoal({ free: x })), slider('Yearly raises, all saved', G.raise, 0, 5, 0.5, (x) => (x ? x + '%' : 'none'), (x) => setGoal({ raise: x })),
       slider('Growth after inflation', G.real, 1, 7, 0.5, (x) => x + '%', (x) => setGoal({ real: x })), slider('Part-time pay after that', G.later, 0, 4000, 100, (x) => (x ? cashText(x) + ' a month' : 'none'), (x) => setGoal({ later: x })), slider('CPP and OAS from 65', G.pension, 0, 2500, 50, (x) => (x ? cashText(x) + ' a month' : 'none'), (x) => setGoal({ pension: x })),
-      h('p', { class: 'sub small' }, 'New CPP pensions at 65 average $858 a month. Full OAS is about $762, after 40 adult years in Canada; ten years earns a quarter of it. Came later, or stopping early? Lower it.')),
+      h('p', { class: 'sub small' }, 'New CPP pensions at 65 average $858 a month. Full OAS is about $765, after 40 adult years in Canada; ten years earns a quarter of it. Came later, or stopping early? Lower it.')),
     h('div', { class: 'folds' }, panel('free-life', `Life on the way${G.events.length ? ` (${G.events.length})` : ''}`, h('p', { class: 'sub' }, 'A wedding, a child, a year of studies. Add it and see what it does to the date.'),
       G.events.length > 0 && h('ul', { class: 'rows' }, G.events.map((e, i) => h('li', null, h('span', null, h('span', { class: 'hand' }, e.name), h('span', { class: 'tag' }, `at ${e.age}${e.once ? `, ${cashText(e.once)} once` : ''}${e.monthly ? `, ${cashText(e.monthly)} a month for ${e.years} years` : ''}`)), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => X.goal.events.splice(i, 1), `${e.name} removed.`) }, 'Remove')))),
       h('button', { type: 'button', class: 'alt', onclick: () => eventCard(g) }, 'Add something'))));
@@ -123,25 +129,19 @@ function pathChart(f, goal) {
 }
 
 // ---------- the order money goes in ----------
+const DEAR = 7; // percent: above this, clearing a debt beats what savings and shares can be expected to bring
 function orderPart(L, g) {
-  const e = C.emergency(g.cashNow, g.living), debt = C.firstDebt(L), costly = debt && debt.rate >= 7;
+  const e = C.emergency(g.cashNow, g.living), open = C.openDebts(L, App.today).sort((a, b) => b.rate - a.rate), dear = open.filter((d) => d.rate >= DEAR), match = L.goal.match;
   const step = (done, title, ...body) => h('li', { class: done ? 'done' : '' }, h('div', null, h('h3', null, title), body));
   return partAt('order', 'Where the next dollar goes', h('ol', { class: 'ladder' },
-    step(!costly, 'Clear expensive debt', costly ? h('p', null, h('span', { class: 'hand' }, debt.name), ` first, at ${debt.rate}%. All your debts cost about `, cash(round(C.debtCost(L))), ' a year.') : h('p', { class: 'sub' }, L.debts.length ? 'What is left is cheap enough to pay on schedule.' : 'Nothing written here. If you carry a card balance, it comes before everything else.'),
-      h('div', { class: 'line' }, L.debts.map((d) => h('button', { type: 'button', class: 'alt', onclick: () => debtCard(d) }, `${d.name} ${cashText(d.balance)}`)), h('button', { type: 'button', class: 'quiet', onclick: () => debtCard(null) }, 'Add a debt'))),
+    step(match, 'Free money from work', h('p', { class: 'sub' }, match ? 'You take the whole match, or your work has none.' : 'If your employer matches what you put in an RRSP or pension, put in enough to get all of it. Nothing else pays that much on day one.'),
+      h('button', { type: 'button', class: match ? 'quiet' : 'alt', onclick: () => setGoal({ match: !match }) }, match ? 'That changed' : 'I get all of it, or there is none')),
+    step(e.months >= 1, 'One month of living, in cash', h('p', { class: 'sub' }, e.months >= 1 ? 'Enough that a bad week doesn’t end up on a card.' : ['You have ', cash(round(g.cashNow)), ' of ', cash(round(g.living)), '. It keeps a bad week from ending up on a card.'])),
+    step(!dear.length, 'Clear expensive debt', dear.length ? h('p', null, h('span', { class: 'hand' }, dear[0].name), ` first, at ${dear[0].rate}%. What you owe costs about `, cash(round(C.debtCost(L, App.today))), ' a year.') : h('p', { class: 'sub' }, open.length ? `Nothing you owe costs ${DEAR}% or more, so the regular payments are enough.` : 'Nothing written here. A card balance or a car loan would go here.'),
+      h('div', { class: 'line' }, open.map((d) => h('button', { type: 'button', class: 'alt', onclick: () => loanCard(d) }, `${d.name} ${cashText(C.owed(d, App.today))}`)), h('button', { type: 'button', class: 'quiet', onclick: () => debtForm(null) }, 'Add a debt'))),
     step(e.pct >= 100, 'Three months of living, in cash', h('div', { class: 'bar' }, h('i', { style: `width:${e.pct}%` })), h('p', { class: 'sub' }, cash(round(Math.min(e.have, e.target))), ' of ', cash(round(e.target)), '. A savings account you can reach any day, not an investment.')),
-    step(false, 'Free money from work', h('p', { class: 'sub' }, 'If your employer matches RRSP or pension contributions, take the whole match. Nothing else doubles on day one.')),
     L.home.on ? step(L.home.fhsa && L.home.fhsaUsed >= C.HOME.fhsaLife, 'FHSA, for the home', h('p', { class: 'sub' }, `${cashText(C.HOME.fhsaYear)} a year, ${cashText(C.HOME.fhsaLife)} in all. After that, up to $60,000 can come out of an RRSP for a first home and be paid back over 15 years.`)) : null,
     step(false, 'TFSA, for everything after', h('p', { class: 'sub' }, 'Growth and withdrawals are tax-free. Room adds up only from the year you were 18 and a resident of Canada, so if you moved here later, count from that year. Going over costs 1% a month.'), h('p', null, 'Invested today: ', cash(L.invest.value)), h('div', { class: 'line' }, h('button', { type: 'button', class: 'alt', onclick: () => investCard(g) }, 'I invested some'), h('button', { type: 'button', class: 'quiet', onclick: worthCard }, 'Update what it’s worth')))));
-}
-function debtCard(d) {
-  const name = h('input', { type: 'text', maxlength: 30, value: d ? d.name : '', placeholder: 'Visa, car loan, OSAP' }), b = moneyBox(d ? d.balance : 0), r = h('input', { type: 'text', inputmode: 'decimal', maxlength: 5, value: d ? d.rate : '' }), pay = moneyBox(0);
-  openCard(d ? d.name : 'Add a debt', [d && form(() => { const a = pay.read(); if (a === null) return; closeCard(); change((L) => C.payDebt(L, d.id, a, App.today), `${cashText(Math.min(a, d.balance))} paid off.`); }, field('Pay some from savings', pay), h('button', { class: 'go' }, 'I paid it')), form(() => {
-    const a = b.read(), x = Number(r.value); r.classList.toggle('bad', !(x >= 0 && x < 100));
-    if (a === null || !(x >= 0 && x < 100)) return;
-    closeCard();
-    change((L) => { const y = { name: name.value.trim() || 'Debt', balance: a, rate: x }; if (d) Object.assign(L.debts.find((z) => z.id === d.id), y); else L.debts.push({ id: C.uid(), ...y }); }, d ? 'Debt changed.' : 'Debt written down.');
-  }, field('Name', name), h('div', { class: 'grid2' }, field('What you owe', b), field('Yearly interest, %', r, 'Most cards are around 20.')), h('div', { class: 'line' }, h('button', { class: d ? 'alt' : 'go' }, d ? 'Save the change' : 'Write it down'), d && h('button', { type: 'button', class: 'quiet', onclick: () => { closeCard(); change((L) => { L.debts = L.debts.filter((z) => z.id !== d.id); }, 'Debt removed.'); } }, 'Remove')))]);
 }
 function investCard(g) { const n = moneyBox(0); openCard('I invested some', form(() => { const a = n.read(); if (a === null) return; n.input.classList.toggle('bad', a > g.cashNow); if (a > g.cashNow) return; closeCard(); change((L) => C.investMoney(L, a, App.today), `${cashText(a)} invested.`); }, field('How much', n, `From your ${cashText(g.cashNow)} in cash savings.`), h('button', { class: 'go' }, 'Write it down'))); }
 function worthCard() { const n = moneyBox(App.state().invest.value); openCard('What it’s worth today', form(() => { const a = n.read(true); if (a === null) return; closeCard(); change((L) => { L.invest.value = a; }, 'Updated.'); }, field('All investments together', n, 'Once every few months is plenty. More often only feeds worry.'), h('button', { class: 'go' }, 'Save'))); }

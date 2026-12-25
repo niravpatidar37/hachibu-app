@@ -1,4 +1,17 @@
-# Hachibu, phone version
+# Hachibu 八分
 
-Built from another repository by `web/build.js`, so changes made here are overwritten.
-It holds the app only. Whatever you write in it stays on your device.
+A money ledger you write yourself, built around seven Japanese habits and the way money works in Canada.
+
+*Hachibu* means eight parts out of ten. In Okinawa people say *hara hachi bu* before a meal: eat until you are eight parts full, then stop. This does the same with a paycheque. Two parts are put away first, on payday, and you live on the other eight.
+
+| Today | The ledger | A loan | Goals |
+|---|---|---|---|
+| ![One number: what is left for today](pictures/today.png) | ![The month, written by hand](pictures/ledger.png) | ![A car loan, and what a little extra changes](pictures/loan.png) | ![A first home, worked out](pictures/goals.png) |
+
+One number says what is left for today. Every expense is typed by hand, because that is what makes it feel like money. A loan counts itself down, and its daruma gets the second eye with the last payment.
+
+The person and the amounts in the pictures are made up.
+
+## About this repository
+
+A personal project, made for its owner's own use. It holds the app and nobody's figures: whatever is written in it stays on the device, scrambled behind a passcode. These files are built from another repository, so changes made here are overwritten.

@@ -11,8 +11,8 @@ App.pages.ledger = () => {
     h('div', { class: 'lead line', style: 'justify-content:space-between' }, h('h1', null, monthName(key)),
       h('div', { class: 'line' }, key > first && h('button', { type: 'button', class: 'alt', onclick: turn(-1) }, 'Earlier'), key < now && h('button', { type: 'button', class: 'alt', onclick: turn(1) }, 'Later'))),
     !L.months[key] ? h('section', { class: 'part' }, h('p', null, 'Nothing was written this month.')) : h('div', { class: 'two' },
-      h('div', null, answersPart(L, v), wherePart(L, v), linesByDay(v)),
-      h('div', null, stepPart(L, v), key === now && billsPart(L), key === now && yearlyPart(L))));
+      h('div', null, answersPart(L, v), wherePart(L, v), linesByDay(L, v)),
+      h('div', null, stepPart(L, v), key === now && debtsPart(L), key === now && billsPart(L), key === now && yearlyPart(L))));
 };
 
 function answersPart(L, v) {
@@ -37,16 +37,22 @@ function wherePart(L, v) {
     leaks.total > 0 && h('p', { style: 'margin-top:16px' }, 'Going out quietly this month: ', h('span', { class: 'mark' }, cash(leaks.total)), ` on ${leaks.items.slice(0, 3).map((i) => i.name.toLowerCase()).join(', ')}. In a year that is `, cash(leaks.total * 12), '.'));
 }
 
-function linesByDay(v) {
-  if (!v.entries.length) return null;
-  const days = [...new Set(v.entries.map((e) => e.date))].sort().reverse();
-  return part('Every line', days.map((d, i) => { const list = v.entries.filter((e) => e.date === d); const fold = panel('day-' + d, [cap(day(d)), h('span', { class: 'tag' }, cashText(C.sum(list, (e) => e.amount)))], h('ul', { class: 'rows' }, list.map(entryRow))); fold.open = i < 3; return fold; }));
+function linesByDay(L, v) {
+  const loans = C.loanLines(L, v.start, v.end < App.today ? v.end : App.today); // these write themselves
+  const days = [...new Set([...v.entries, ...loans].map((e) => e.date))].sort().reverse();
+  if (!days.length) return null;
+  return part('Every line', days.map((d, i) => {
+    const list = v.entries.filter((e) => e.date === d), auto = loans.filter((x) => x.date === d), total = C.sum(list, (e) => e.amount) + C.sum(auto, (x) => x.paid);
+    const fold = panel('day-' + d, [cap(day(d)), h('span', { class: 'tag' }, cashText(C.r2(total)))], h('ul', { class: 'rows' }, list.map(entryRow), auto.map(loanRow)));
+    fold.open = i < 3;
+    return fold;
+  }));
 }
 
 // ---------- kaizen: one step a month, and the staircase it builds ----------
 function stepPart(L, v) {
   const st = C.kaizenStatus(L, v.key, App.today), k = v.kaizen;
-  const text = !k ? null : st.state === 'kept' ? 'Kept.' : st.state === 'missed' ? 'It slipped this time. Pick something smaller next month.' : k.type === 'fewer' ? `${st.used} of ${st.allow} used so far.` : k.type === 'cancel' ? 'Cancel it with the company, then remove it from your bills below.' : k.type === 'more' ? 'Counts once every payday this month is stamped.' : 'Tick it off when the month is done.';
+  const text = !k ? null : st.state === 'kept' ? 'Kept.' : st.state === 'missed' ? 'It slipped this time. Pick something smaller next month.' : k.type === 'fewer' ? `${st.used} of ${st.allow} used so far.` : k.type === 'cancel' ? 'Cancel it with the company, then remove it from your bills below.' : k.type === 'more' ? 'Counts once every payday this month is stamped.' : k.type === 'loan' ? 'Counts once the bigger payment has gone out. Ask your lender to take it too.' : 'Tick it off when the month is done.';
   const months = Object.keys(L.months).sort().slice(-6).map((key) => ({ key, moved: C.monthView(L, key, '').moved }));
   const top = Math.max(1, ...months.map((m) => m.moved));
   return partAt('kaizen', 'One small step', k ? [h('p', null, h('span', { class: 'hand' }, kaizenText(k))), h('p', { class: 'sub' }, text)] : h('p', { class: 'sub' }, 'No step chosen for this month.'),
@@ -57,7 +63,9 @@ function stepPart(L, v) {
 // ---------- bills ----------
 function billsPart(L) {
   const line = (b) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => billCard(b) }, h('span', null, h('span', { class: 'hand' }, b.name), b.kind === 'sub' && b.used === false ? h('span', { class: 'mark small', style: 'margin-inline-start:8px' }, 'not used') : b.kind === 'sub' ? h('span', { class: 'tag' }, 'subscription') : null), cash(b.amount)));
-  return partAt('bills', 'Bills every month', L.bills.length ? h('ul', { class: 'rows' }, L.bills.map(line), row('A month', cash(C.sum(L.bills, (b) => b.amount)), 'sum')) : h('p', { class: 'sub' }, 'No bills yet.'),
+  const loans = L.months[App.today.slice(0, 7)].bills.filter((b) => b.kind === 'loan'), all = [...L.bills, ...loans];
+  const loan = (b) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => go('ledger', 'debts') }, h('span', null, h('span', { class: 'hand' }, b.name), h('span', { class: 'tag' }, 'this month')), cash(b.amount)));
+  return partAt('bills', 'Bills every month', all.length ? h('ul', { class: 'rows' }, L.bills.map(line), loans.map(loan), row(loans.length ? 'This month' : 'A month', cash(C.r2(C.sum(all, (b) => b.amount))), 'sum')) : h('p', { class: 'sub' }, 'No bills yet.'),
     h('button', { type: 'button', class: 'alt', style: 'margin-top:12px', onclick: () => billCard(null) }, 'Add a bill'));
 }
 function billCard(b) {

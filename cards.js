@@ -8,6 +8,7 @@ function otherCard() {
   openCard('What happened?', h('ul', { class: 'rows' },
     item('Money came in', 'Tax refund, benefit, bonus, gift, side work', moneyInCard),
     item('I got money back', 'A return, a refund, a friend paid their share', returnCard),
+    C.openDebts(L, App.today).length > 0 && item('I sent something extra to a loan', 'On top of the regular payment', () => extraCard(C.firstDebt(L, App.today))),
     item('An emergency', 'Pay it from savings, so the month survives', emergencyCard),
     L.lean ? item('I’m earning again', 'Bring back paydays and the plan', leanCard) : item('I lost income, or I’m on leave', 'Layoff, parental leave, illness, studies', leanCard),
     item('My pay changed', 'A raise, a new job, different paydays', () => openSettings()),
@@ -78,7 +79,7 @@ function leanCard() {
     closeCard();
     change((X) => C.startLean(X, { reason, monthly: a, budget: b }, App.today), 'Lean months started.');
   }, choices([['layoff', 'Layoff'], ['leave', 'Parental leave'], ['sick', 'Illness'], ['studies', 'Studies']], reason, (x) => { reason = x; }, 'What happened'),
-    field('What will come in each month', monthly, 'EI pays up to 55% of insurable pay, at most $729 a week for claims in 2026. Apply right away, even before your record of employment arrives.'),
+    field('What will come in each month', monthly, 'EI pays up to 55% of insurable pay, at most $749 a week for claims that start from December 27, 2026. Apply right away, even before your record of employment arrives.'),
     field('What you can live on each month', budget, `Bills are ${cashText(v.bills)} of it.`), out, h('button', { class: 'go' }, 'Start lean months'))]);
 }
 
@@ -112,6 +113,7 @@ function openMonth() {
 function kaizenText(k) {
   if (k.type === 'fewer') return `${k.name}: ${k.allow} times at most, down from ${k.was}`;
   if (k.type === 'cancel') return `Cancel ${k.name}`;
+  if (k.type === 'loan') return `${k.name}: ${cashText(k.add)} more with every payment`;
   if (k.type === 'more') return `Set aside ${cashText(k.add)} more a month`;
   return k.text;
 }
@@ -121,7 +123,7 @@ function kaizenCard() {
   const own = h('input', { type: 'text', maxlength: 80, placeholder: 'Lunch from home on Tuesdays' });
   openCard('One small step', [
     h('p', null, ideas.length > 1 ? 'These come from what you wrote down.' : 'After a week or two of writing, ideas from your own spending will show up here.'),
-    h('ul', { class: 'rows' }, ideas.map((i) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => pick(i) }, h('span', null, h('b', null, kaizenText(i)), h('br'), h('span', { class: 'sub small' }, i.type === 'more' ? 'Starts with the next payday' : `Keeps about ${cashText(i.saves)} a month`)), h('span', { class: 'sub' }, 'Choose'))))),
+    h('ul', { class: 'rows' }, ideas.map((i) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => pick(i) }, h('span', null, h('b', null, kaizenText(i)), h('br'), h('span', { class: 'sub small' }, i.type === 'more' ? 'Starts with the next payday' : i.type === 'loan' ? `Gone ${count(i.fewer, 'payment')} sooner, with ${cashText(i.saves)} less interest` : `Keeps about ${cashText(i.saves)} a month`)), h('span', { class: 'sub' }, 'Choose'))))),
     form(() => { if (own.value.trim()) pick({ type: 'own', text: own.value.trim() }); else own.classList.add('bad'); }, field('Or your own', own), h('button', { class: 'alt' }, 'Choose mine')),
   ]);
 }

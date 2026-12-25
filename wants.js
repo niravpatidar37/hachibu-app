@@ -63,9 +63,10 @@ function buyCard(w) {
 }
 
 function keptPart(L) {
-  const done = L.wants.filter((w) => w.saved > 0).slice(-6).reverse(), total = C.notSpent(L);
+  const done = L.wants.filter((w) => w.saved > 0).slice(-6).reverse(), total = C.notSpent(L), debt = C.firstDebt(L, App.today);
   return part('Not spent', h('span', { class: 'figure' }, cash(total)), h('p', { class: 'sub' }, total ? 'This is only real if some of it moves. Send a part to savings while it still feels like a win.' : 'What you repair or let go adds up here.'),
-    total > 0 && h('button', { type: 'button', class: 'alt', style: 'margin-top:10px', onclick: () => moveCard('What could move to savings?', 'kept') }, 'Move some to savings'),
+    total > 0 && h('div', { class: 'line', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'alt', onclick: () => moveCard('What could move to savings?', 'kept') }, 'Move some to savings'),
+      debt && h('button', { type: 'button', class: 'alt', onclick: () => extraCard(debt) }, `Send some to the ${called(debt)}`)),
     done.length > 0 && h('ul', { class: 'rows', style: 'margin-top:10px' }, done.map((w) => row([h('span', { class: 'hand' }, w.name), h('span', { class: 'tag' }, w.status === 'fixed' ? 'repaired' : 'let go')], cash(w.saved)))));
 }
 function moveCard(title, kind) {
