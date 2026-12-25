@@ -1,0 +1,729 @@
+// Hachibu money rules. No screens and no saving in here, only arithmetic,
+// so every rule can be tested with plain numbers.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.Core = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // ---------- numbers ----------
+  const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const sum = (list, pick) => r2(list.reduce((t, x) => t + (pick ? pick(x) : x), 0));
+  const amount = (x) => x.amount;
+
+  function money(n) {
+    const v = r2(Math.abs(n));
+    const cents = Number.isInteger(v) ? 0 : 2;
+    const digits = v.toLocaleString('en-CA', { minimumFractionDigits: cents, maximumFractionDigits: cents });
+    return { sign: n < 0 && v !== 0 ? '−' : '', symbol: '$', digits };
+  }
+
+  // "1,500", "$ 250.50" and "12,50" all mean what the writer meant. Null for anything else.
+  function parseAmount(raw) {
+    let s = String(raw == null ? '' : raw).replace(/[$\s]/g, '');
+    if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.');
+    s = s.replace(/,/g, '');
+    if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+    const n = r2(Number(s));
+    return n > 0 && n < 1e8 ? n : null;
+  }
+
+  // Combined GST/HST and provincial rate. Source: CRA "GST/HST calculator (and rates)", read December 2026.
+  const PROVINCES = [
+    { id: 'AB', name: 'Alberta', tax: 5 }, { id: 'BC', name: 'British Columbia', tax: 12 },
+    { id: 'MB', name: 'Manitoba', tax: 12 }, { id: 'NB', name: 'New Brunswick', tax: 15 },
+    { id: 'NL', name: 'Newfoundland and Labrador', tax: 15 }, { id: 'NS', name: 'Nova Scotia', tax: 14 },
+    { id: 'NT', name: 'Northwest Territories', tax: 5 }, { id: 'NU', name: 'Nunavut', tax: 5 },
+    { id: 'ON', name: 'Ontario', tax: 13 }, { id: 'PE', name: 'Prince Edward Island', tax: 15 },
+    { id: 'QC', name: 'Quebec', tax: 14.975 }, { id: 'SK', name: 'Saskatchewan', tax: 11 },
+    { id: 'YT', name: 'Yukon', tax: 5 },
+  ];
+  const taxOf = (province) => (PROVINCES.find((p) => p.id === province) || { tax: 0 }).tax;
+  const withTax = (tag, province) => r2(tag * (1 + taxOf(province) / 100));
+
+  // ---------- days and months ----------
+  // Dates are 'YYYY-MM-DD' strings; arithmetic goes through UTC so clock changes can't shift a day.
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const utc = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  const fromUtc = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const DAY = 86400000;
+  const addDays = (s, n) => fromUtc(utc(s) + n * DAY);
+  const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / DAY);
+
+  function shiftPeriod(key, n) {
+    const [y, m] = key.split('-').map(Number);
+    const start = fromUtc(Date.UTC(y, m - 1 + n, 1));
+    const end = fromUtc(Date.UTC(y, m + n, 0));
+    return { key: start.slice(0, 7), start, end, days: daysBetween(start, end) + 1 };
+  }
+  const periodOf = (day) => shiftPeriod(day.slice(0, 7), 0);
+  const within = (from, to) => (x) => x.date >= from && x.date <= to;
+
+  // ---------- paydays ----------
+  // Two cheques is a usual month for pay every two weeks; twice a year a month holds three.
+  const USUAL = { week: 4, '2weeks': 2, twice: 2, month: 1 };
+  const usualCheques = (pay) => USUAL[pay.every] || 1;
+
+  function paydaysIn(pay, p) {
+    if (pay.every === 'week' || pay.every === '2weeks') {
+      const step = pay.every === 'week' ? 7 : 14;
+      const out = [];
+      let d = addDays(p.start, ((daysBetween(p.start, pay.date) % step) + step) % step);
+      for (; d <= p.end; d = addDays(d, step)) out.push(d);
+      return out;
+    }
+    const days = (pay.days || [1]).map((d) => `${p.key}-${pad(Math.min(d, p.days))}`);
+    return [...new Set(days)].sort();
+  }
+
+  // ---------- hara hachi bu: 80 / 20 ----------
+  // livingBase is the monthly pay you settled your lifestyle on. Of a usual cheque, 20% moves
+  // first. Anything above the usual cheque (overtime, a raise) moves whole, and so does the
+  // extra cheque of a three-payday month, because you already live on two.
+  function toMove(s, came, isExtra) {
+    if (isExtra) return came;
+    const n = usualCheques(s.pay);
+    const usual = s.livingBase / n;
+    const share = Math.min(came, usual) * s.savePct / 100 + Math.max(0, came - usual) + (s.extra || 0) / n;
+    return Math.min(came, Math.round(share));
+  }
+
+  // ---------- the ledger ----------
+  const CATS = [
+    { id: 'groceries', name: 'Groceries', kind: 'need' },
+    { id: 'transport', name: 'Transport', kind: 'need' },
+    { id: 'home', name: 'Home', kind: 'need' },
+    { id: 'health', name: 'Health', kind: 'need' },
+    { id: 'family', name: 'Family', kind: 'need' },
+    { id: 'learning', name: 'Learning', kind: 'need' },
+    { id: 'unexpected', name: 'Unexpected', kind: 'need' },
+    { id: 'delivery', name: 'Food delivery', kind: 'want' },
+    { id: 'eatout', name: 'Eating out', kind: 'want' },
+    { id: 'shopping', name: 'Shopping', kind: 'want' },
+    { id: 'fun', name: 'Fun', kind: 'want' },
+    { id: 'forgotten', name: 'Not written down', kind: 'want' },
+  ];
+  const catOf = (id) => CATS.find((c) => c.id === id) || CATS.find((c) => c.id === 'unexpected');
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+  function newLedger() {
+    return {
+      v: 1, started: null,
+      settings: { province: 'ON', pay: { every: '2weeks', amount: 0, date: null, days: [15, 31] }, livingBase: 0, savePct: 20, extra: 0, opening: 0, theme: 'auto' },
+      bills: [], yearly: [], debts: [], months: {}, entries: [], quiet: [], skipTo: null, nextCopy: null,
+      savings: [], extraIn: [], wants: [], sell: [], lean: null, leanPast: [],
+      invest: { value: 0, notes: {}, tips: [], letter: null, falls: [] },
+      craft: { name: '', goal: 60, log: {} },
+      goal: { age: null, on: null, free: 65, real: 5, draw: 3.5, later: 0, raise: 0, pension: 1500, events: [] },
+      home: { on: true, age: 35, price: 0, gross: 0, partner: 0, rate: 4.8, years: 30, growth: 1, fhsa: false, fhsaUsed: 0 },
+    };
+  }
+
+  // The current month always mirrors today's settings and bills. Once the next month
+  // starts, the old page is never touched again, so history stays as it was lived.
+  function ensureMonth(L, today) {
+    const p = periodOf(today);
+    const s = L.settings;
+    const m = L.months[p.key] || (L.months[p.key] = { opened: null, kaizen: null, stamps: {} });
+    const from = L.started && L.started > p.start ? L.started : p.start;
+    const partial = from > p.start;
+    const n = usualCheques(s.pay);
+    const away = (d) => [...L.leanPast, ...(L.lean ? [L.lean] : [])].some((x) => d >= x.since && (!x.until || d < x.until));
+    const all = [...new Set([...paydaysIn(s.pay, p).filter((d) => !away(d)), ...Object.keys(m.stamps)])].sort();
+    m.from = from;
+    m.cheques = all.map((date, i) => ({ date, extra: !partial && i >= n })).filter((c) => c.date >= from).map((c) => {
+      const stamp = m.stamps[c.date];
+      const came = stamp ? stamp.came : s.pay.amount;
+      return { ...c, came, move: toMove(s, came, c.extra), stamped: !!stamp, moved: stamp ? stamp.moved : 0 };
+    });
+    m.lean = !!L.lean;
+    m.bills = [...L.bills.map((b) => ({ ...b })), ...L.yearly.map((y) => ({ id: 'y:' + y.id, name: y.name, kind: 'yearly', amount: m.lean ? 0 : yearlyShare(L, y, p.key) })).filter((b) => b.amount > 0)];
+    if (m.lean) {
+      m.income = r2(sum(m.cheques, (c) => c.came) + (L.lean.since <= p.start ? L.lean.monthly : 0));
+      m.setAside = sum(m.cheques, (c) => c.moved);
+      m.limit = L.lean.budget;
+      return p;
+    }
+    // A short first page has no full month of pay behind it, so its limit comes from a usual month.
+    m.income = partial ? s.livingBase : sum(m.cheques, (c) => c.came);
+    m.setAside = partial ? n * toMove(s, s.livingBase / n, false) : sum(m.cheques, (c) => c.move);
+    m.limit = r2(m.income - m.setAside);
+    return p;
+  }
+
+  function byCategory(entries) {
+    const out = new Map();
+    for (const e of entries) {
+      const c = catOf(e.cat);
+      const row = out.get(c.id) || { id: c.id, name: c.name, kind: c.kind, total: 0, count: 0 };
+      row.total = r2(row.total + e.amount);
+      if (e.amount > 0) row.count++; // money back lowers the total but is not another purchase
+      out.set(c.id, row);
+    }
+    return [...out.values()].sort((a, b) => b.total - a.total);
+  }
+
+  const BLANK = { income: 0, limit: 0, setAside: 0, bills: [], cheques: [], stamps: {}, opened: null, kaizen: null };
+  function monthView(L, key, today) {
+    const p = shiftPeriod(key, 0);
+    const m = L.months[key] || { ...BLANK, from: p.start };
+    const partial = m.from > p.start;
+    const entries = L.entries.filter(within(m.from, p.end));
+    const everyday = entries.filter((e) => !e.src); // paid from a jar or from savings: not this month's money
+    const byCat = byCategory(everyday);
+    const kept = sum(L.extraIn.filter(within(m.from, p.end)), (x) => x.amount - x.aside);
+    const bills = sum(m.bills, amount);
+    const daily = r2(m.limit - bills);
+    const pot = r2((partial ? Math.floor(daily * (daysBetween(m.from, p.end) + 1) / p.days) : daily) + kept);
+    const needs = sum(byCat.filter((c) => c.kind === 'need'), (c) => c.total);
+    const wants = sum(byCat.filter((c) => c.kind === 'want'), (c) => c.total);
+    const spent = r2(needs + wants);
+    const left = r2(pot - spent);
+    const live = today >= p.start && today <= p.end;
+    const daysLeft = live ? daysBetween(today, p.end) + 1 : 0;
+    const spentToday = live ? sum(everyday.filter((e) => e.date === today), amount) : 0;
+    const share = live ? Math.max(0, Math.floor((left + spentToday) / daysLeft)) : 0;
+    const status = pot <= 0 ? 'bills' : left < 0 ? 'over' : spentToday > share ? 'tight' : 'ok';
+    return {
+      ...p, from: m.from, partial, lean: !!m.lean, opened: m.opened, kaizen: m.kaizen, cheques: m.cheques, kept,
+      income: m.income, limit: m.limit, setAside: m.setAside, moved: sum(m.cheques, (c) => c.moved),
+      entries, byCat, bills, pot, needs, wants, spent, left, live, daysLeft, spentToday, share, status,
+      usualDay: Math.max(0, Math.floor(daily / p.days)),
+      todayLeft: left < 0 || pot <= 0 ? 0 : r2(share - spentToday),
+      tomorrow: daysLeft > 1 ? Math.max(0, Math.floor(left / (daysLeft - 1))) : 0,
+    };
+  }
+
+  // One order feels small. Seven days of them, written down, doesn't.
+  function echo(L, cat, today) {
+    const hits = L.entries.filter(within(addDays(today, -6), today)).filter((e) => e.cat === cat && !e.src);
+    const total = sum(hits, amount);
+    return { total, count: hits.filter((e) => e.amount > 0).length, yearly: r2(total * 52) };
+  }
+
+  function leaks(L, key) {
+    const v = monthView(L, key, '');
+    const items = v.byCat.filter((c) => c.kind === 'want').map((c) => ({ id: c.id, name: c.name, total: c.total, count: c.count }));
+    const idle = ((L.months[key] || BLANK).bills).filter((b) => b.kind === 'sub' && b.used === false);
+    if (idle.length) items.push({ id: 'unused', name: 'Unused subscriptions', total: sum(idle, amount), count: idle.length });
+    items.sort((a, b) => b.total - a.total);
+    return { items, total: sum(items, (i) => i.total) };
+  }
+
+  // Most specific first: "metro pass" is transit, plain "Metro" is the grocery store,
+  // "uber eats" is a delivery, plain "uber" is a ride.
+  const WORDS = [
+    ['delivery', 'uber eats|ubereats|doordash|door dash|skipthedishes|skip the dishes|skip dishes|instacart meal|fantuan|takeout|takeaway|ordered in'],
+    ['transport', 'metro pass|metro ticket|bus pass|go train|go bus|gas station'],
+    ['home', 'phone bill|cell bill|water bill|gas bill|enbridge|rent|hydro|electricity|internet|wifi|rogers|bell|telus|fido|koodo|freedom mobile|public mobile|insurance|laundry|cleaning|detergent'],
+    ['groceries', 'grocery|groceries|no frills|nofrills|freshco|food basics|loblaws|superstore|sobeys|metro|costco|walmart|farm boy|longos|instacart|save on foods|safeway|maxi|provigo|iga|t&t|indian store|vegetables|veggies|fruit|fruits|milk|bread|eggs|rice|atta|dal|paneer'],
+    ['transport', 'uber|lyft|taxi|cab|presto|ttc|stm|opus|translink|compass card|oc transpo|via rail|bus|train|petro canada|petro-canada|petrocan|esso|shell|gas|parking|407|toll|oil change|carwash|car wash'],
+    ['health', 'shoppers drug mart|shoppers|rexall|pharmacy|prescription|medicine|doctor|dentist|physio|clinic|massage|gym|goodlife|fit4less|glasses'],
+    ['learning', 'book|books|course|udemy|coursera|tuition|exam|kindle|workshop|class|indigo'],
+    ['unexpected', 'wedding|repair|repairs|fix|fine|ticket|plumber|mechanic|emergency|vet|tow'],
+    ['family', 'sent money|send money|sent home|remitly|western union|wise transfer|gift|mom|dad|kids|school|daycare|diapers|toy|toys|birthday'],
+    ['fun', 'movie|movies|cineplex|netflix|crave|disney|spotify|game|games|steam|riot|valorant|concert|trip|hotel|airbnb|party|lcbo|beer store'],
+    ['shopping', 'amazon|canadian tire|dollarama|winners|homesense|marshalls|best buy|ikea|sport chek|shein|temu|uniqlo|h&m|zara|clothes|shirt|shoes|boots|jacket|jeans|dress|gadget|headphones|phone|sale'],
+    ['eatout', 'tims|timmies|tim hortons|starbucks|second cup|coffee|tea|chai|cafe|mcdonalds|a&w|harveys|popeyes|kfc|wendys|burger|pizza|shawarma|sushi|restaurant|breakfast|brunch|lunch|dinner|snack|snacks|samosa|bubble tea|bar|pub'],
+  ].map(([cat, words]) => [cat, new RegExp(`(^|[^a-z0-9])(${words})(?![a-z0-9])`)]);
+  const plain = (s) => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ').trim();
+
+  function guessCat(note, L) {
+    const n = plain(note);
+    if (!n) return null;
+    for (let i = L.entries.length - 1; i >= 0; i--) if (plain(L.entries[i].note) === n) return L.entries[i].cat;
+    const hit = WORDS.find(([, re]) => re.test(n));
+    return hit ? hit[0] : null;
+  }
+
+  // ---------- paydays, moved first ----------
+  function stampPayday(L, date, came, moved, today) {
+    const key = date.slice(0, 7);
+    const m = L.months[key] || (L.months[key] = { opened: null, kaizen: null, stamps: {} });
+    m.stamps[date] = { came, moved, on: today };
+    L.savings = L.savings.filter((s) => s.ref !== date);
+    if (moved > 0) L.savings.push({ id: uid(), date: today, amount: moved, kind: 'payday', ref: date });
+    const c = (m.cheques || []).find((x) => x.date === date);
+    if (!c) return;
+    Object.assign(c, { came, moved, move: toMove(L.settings, came, c.extra), stamped: true });
+    if (m.from > shiftPeriod(key, 0).start) return;
+    m.income = sum(m.cheques, (x) => x.came);
+    m.setAside = sum(m.cheques, (x) => x.move);
+    m.limit = r2(m.income - m.setAside);
+  }
+
+  function duePaydays(L, today) {
+    if (L.lean) return [];
+    const cur = periodOf(today).key;
+    return [shiftPeriod(cur, -1).key, cur]
+      .flatMap((k) => (L.months[k] || {}).cheques || [])
+      .filter((c) => !c.stamped && c.date <= today);
+  }
+  function nextPayday(L, today) {
+    const cur = periodOf(today);
+    return [cur, shiftPeriod(cur.key, 1)].flatMap((p) => paydaysIn(L.settings.pay, p)).find((d) => d > today) || null;
+  }
+
+  const addSaving = (L, date, n, kind, note) => L.savings.push({ id: uid(), date, amount: n, kind, note: note || '' });
+  const savings = (L) => r2((L.settings.opening || 0) + sum(L.savings, (s) => (s.kind === 'out' || s.kind === 'invest' ? -s.amount : s.amount)));
+
+  // ---------- kaizen: one small step a month ----------
+  // About 1.5% of a month's pay, rounded to a number you'd say out loud.
+  function niceStep(monthly) {
+    const want = monthly * 0.015;
+    const steps = [5, 10, 20, 50, 100, 200, 500];
+    return steps.reduce((best, s) => (Math.abs(s - want) < Math.abs(best - want) ? s : best));
+  }
+
+  function kaizenIdeas(L, today) {
+    const ideas = [];
+    const tracked = L.started ? Math.min(31, daysBetween(L.started, today) + 1) : 0;
+    if (tracked >= 7) {
+      const recent = byCategory(L.entries.filter((e) => !e.src).filter(within(addDays(today, -30), today)));
+      for (const c of recent.filter((x) => x.kind === 'want' && x.id !== 'forgotten')) {
+        const was = Math.round(c.count * 31 / tracked);
+        if (c.count >= 3 && was >= 4) ideas.push({ type: 'fewer', cat: c.id, name: c.name, was, allow: was - 2, saves: r2(2 * c.total / c.count) });
+      }
+      ideas.splice(2);
+    }
+    for (const b of L.bills) if (b.kind === 'sub' && b.used === false) ideas.push({ type: 'cancel', bill: b.id, name: b.name, saves: b.amount });
+    const add = niceStep(L.settings.livingBase);
+    ideas.push({ type: 'more', add, saves: add });
+    return ideas;
+  }
+
+  function chooseKaizen(L, idea, today) {
+    const m = L.months[periodOf(today).key];
+    const s = L.settings;
+    if (m.kaizen && m.kaizen.type === 'more') s.extra = Math.max(0, r2(s.extra - m.kaizen.add));
+    m.kaizen = idea ? { ...idea, chosen: today } : null;
+    if (idea && idea.type === 'more') s.extra = r2(s.extra + idea.add);
+    ensureMonth(L, today);
+  }
+
+  function kaizenStatus(L, key, today) {
+    const m = L.months[key];
+    const k = m && m.kaizen;
+    if (!k) return null;
+    const p = shiftPeriod(key, 0);
+    const ended = today > p.end;
+    if (k.type === 'fewer') {
+      const used = L.entries.filter(within(m.from, p.end)).filter((e) => e.cat === k.cat && e.amount > 0 && !e.src).length;
+      return { state: used > k.allow ? 'missed' : ended ? 'kept' : 'going', used, allow: k.allow };
+    }
+    const met = k.type === 'cancel' ? !L.bills.some((b) => b.id === k.bill)
+      : k.type === 'more' ? m.cheques.length > 0 && m.cheques.every((c) => c.stamped && c.moved >= c.move)
+        : !!k.done;
+    return { state: met ? 'kept' : ended ? 'missed' : 'going' };
+  }
+
+  // ---------- mottainai: repair, wait, or let go before buying ----------
+  function wantAdvice({ state, price, fixCost, usualDay }) {
+    if (state === 'fixable' && fixCost <= price / 2) return { path: 'fix', wait: 30, saves: r2(price - fixCost) };
+    if (state === 'works') return { path: 'keep', wait: 30, saves: price };
+    return { path: 'wait', wait: price <= usualDay ? 1 : 7, saves: price };
+  }
+  const daysOfMoney = (price, usualDay) => (usualDay > 0 ? Math.ceil(price / usualDay) : null);
+
+  function addWant(L, w, today) {
+    const id = uid();
+    L.wants.push({ id, name: w.name, price: w.price, state: w.state, fixCost: w.fixCost || 0, added: today, until: addDays(today, w.wait), status: 'waiting', saved: 0 });
+    return id;
+  }
+  function closeWant(L, id, how, today, paid) {
+    const w = L.wants.find((x) => x.id === id);
+    if (!w || w.status !== 'waiting') return;
+    const put = (n, cat, note) => L.entries.push({ id: uid(), date: today, amount: n, cat, note });
+    if (how === 'fixed' && w.fixCost > 0) put(w.fixCost, 'unexpected', `Repair: ${w.name}`);
+    if (how === 'bought') put(paid || w.price, 'shopping', w.name);
+    Object.assign(w, { status: how, closed: today, saved: how === 'bought' ? 0 : r2(w.price - (how === 'fixed' ? w.fixCost : 0)) });
+  }
+  const notSpent = (L) => sum(L.wants, (w) => w.saved || 0);
+  const dueWants = (L, today) => L.wants.filter((w) => w.status === 'waiting' && w.until <= today);
+
+  // ---------- shoshin: understand it first ----------
+  const TOPICS = ['inflation', 'mutual', 'index', 'auto', 'accounts'];
+
+  function emergency(have, living) {
+    const target = r2(living * 3);
+    return {
+      target, have,
+      pct: target ? Math.min(100, Math.floor(have / target * 100)) : 0,
+      spare: Math.max(0, r2(have - target)),
+      months: living ? Math.round(have / living * 10) / 10 : 0,
+    };
+  }
+
+  function tipCheck({ amount: n, why, calm, when }, spare) {
+    const reasons = [];
+    if (String(why || '').trim().split(/\s+/).filter(Boolean).length < 8) reasons.push('explain');
+    if (!calm) reasons.push('fall');
+    if (when !== 'late') reasons.push('soon');
+    if (n > spare) reasons.push('emergency');
+    return { ok: reasons.length === 0, after: r2(n * 0.8), reasons };
+  }
+
+  // ---------- gaman: sit still ----------
+  function fallSize(putIn, now) {
+    const lost = Math.max(0, r2(putIn - now));
+    return { lost, pct: putIn > 0 ? Math.round(lost / putIn * 100) : 0 };
+  }
+
+  // The same amount on the 1st of every month. "7% a year" means 7% after twelve months of
+  // compounding, so the monthly rate is the twelfth root, not 7 / 12.
+  function project(monthly, years, rate) {
+    const n = years * 12;
+    const i = Math.pow(1 + rate / 100, 1 / 12) - 1;
+    const total = i === 0 ? monthly * n : monthly * ((Math.pow(1 + i, n) - 1) / i) * (1 + i);
+    return { paidIn: Math.round(monthly * n), total: Math.round(total) };
+  }
+
+  // ---------- shokunin: get better at the craft, keep the old lifestyle ----------
+  function craftStats(log, today) {
+    const did = (d) => (log[d] || 0) > 0;
+    let streak = 0;
+    for (let d = did(today) ? today : addDays(today, -1); did(d); d = addDays(d, -1)) streak++;
+    let days7 = 0;
+    for (let i = 0; i < 7; i++) if (did(addDays(today, -i))) days7++;
+    return { total: Object.values(log).reduce((a, b) => a + b, 0), today: log[today] || 0, streak, days7 };
+  }
+
+  function raisePlan(L, cheque, sharePct) {
+    const s = L.settings;
+    const n = usualCheques(s.pay);
+    const month = (set, c) => { const aside = n * toMove(set, c, false); return { aside, limit: r2(n * c - aside) }; };
+    const before = month(s, s.pay.amount);
+    const livingBase = r2(s.livingBase + Math.max(0, cheque - s.pay.amount) * n * sharePct / 100);
+    const after = month({ ...s, livingBase }, cheque);
+    return { livingBase, limit: after.limit, setAside: after.aside, more: r2(after.aside - before.aside), lifestyle: r2(after.limit - before.limit) };
+  }
+
+  // ---------- costs that come once a year ----------
+  // Winter tires, gifts, insurance: a little every month until the month they are due. What each
+  // month put in the jar is read from that month's page, so skipped months simply raise the rest.
+  const monthsTo = (from, to) => { const [a, b] = from.split('-').map(Number), [c, d] = to.split('-').map(Number); return (c - a) * 12 + d - b; };
+  function jarBefore(L, y, key) {
+    return r2(y.carry + sum(Object.keys(L.months).filter((k) => k >= y.since && k < key), (k) => ((L.months[k].bills || []).find((b) => b.id === 'y:' + y.id) || { amount: 0 }).amount));
+  }
+  function yearlyShare(L, y, key) {
+    if (y.paid && y.paid.key === key) return y.paid.share;
+    if (key < y.since) return 0;
+    return Math.ceil(Math.max(0, y.amount - jarBefore(L, y, key)) / Math.max(1, monthsTo(key, y.due) + 1));
+  }
+  const jar = (L, y, key) => jarBefore(L, y, shiftPeriod(key, 1).key);
+
+  function addYearly(L, y, today) {
+    L.yearly.push({ id: uid(), name: y.name, amount: y.amount, due: y.due, every: y.every || 12, since: periodOf(today).key, carry: 0, paid: null });
+  }
+  function payYearly(L, id, paid, today) {
+    const y = L.yearly.find((x) => x.id === id);
+    const key = ensureMonth(L, today).key;
+    const inJar = jar(L, y, key);
+    const undo = { due: y.due, since: y.since, carry: y.carry, paid: y.paid, entries: [] };
+    const put = (n, extra) => { const e = { id: uid(), date: today, amount: n, cat: 'unexpected', note: y.name, ...extra }; L.entries.push(e); undo.entries.push(e.id); };
+    if (Math.min(paid, inJar) > 0) put(Math.min(paid, inJar), { src: 'jar' });
+    if (paid > inJar) put(r2(paid - inJar), {});
+    y.paid = { key, share: yearlyShare(L, y, key) };
+    y.carry = Math.max(0, r2(inJar - paid));
+    y.since = shiftPeriod(key, 1).key;
+    do y.due = shiftPeriod(y.due, y.every).key; while (y.due <= key);
+    y.undo = undo;
+    ensureMonth(L, today);
+  }
+
+  // ---------- money that is not a paycheque ----------
+  // The part set aside goes to savings. The part kept is added to this month, and only this month.
+  function moneyIn(L, { kind, amount: n, aside, note }, today) {
+    const id = uid();
+    L.extraIn.push({ id, date: today, kind, amount: n, aside, note: note || '' });
+    if (aside > 0) L.savings.push({ id: uid(), date: today, amount: aside, kind: 'extra', note: kind, ref: id });
+  }
+
+  // An emergency is what the savings are for, so it does not have to wreck the month too.
+  function fromSavings(L, { amount: n, note, cat }, today) {
+    const id = uid();
+    L.entries.push({ id, date: today, amount: n, note, cat, src: 'savings' });
+    L.savings.push({ id: uid(), date: today, amount: n, kind: 'out', note, ref: id });
+  }
+  function removeEntry(L, id) {
+    const y = L.yearly.find((x) => x.undo && x.undo.entries.includes(id));
+    const gone = y ? y.undo.entries : [id];
+    if (y) Object.assign(y, y.undo, { undo: null, entries: undefined });
+    L.entries = L.entries.filter((e) => !gone.includes(e.id));
+    L.savings = L.savings.filter((s) => s.ref !== id);
+  }
+
+  // ---------- a layoff, a leave, an illness ----------
+  function startLean(L, { reason, monthly, budget }, today) {
+    L.lean = { since: today, reason, monthly, budget };
+    ensureMonth(L, today);
+  }
+  function endLean(L, today) {
+    if (L.lean) L.leanPast.push({ ...L.lean, until: today });
+    L.lean = null;
+    ensureMonth(L, today);
+  }
+  function runway(L) {
+    const gap = L.lean.budget - L.lean.monthly;
+    return gap <= 0 ? Infinity : Math.floor(savings(L) / gap);
+  }
+
+  // ---------- forgotten days ----------
+  function blankDays(L, today) {
+    let n = 0;
+    for (let d = addDays(today, -1); d >= L.started && !(L.skipTo && d <= L.skipTo) && !isWritten(L, d); d = addDays(d, -1)) n++;
+    return n;
+  }
+  function catchUp(L, n, today) {
+    const days = blankDays(L, today);
+    const y = addDays(today, -1);
+    if (n) L.entries.push({ id: uid(), date: y, amount: n, cat: 'forgotten', note: `${days} days I didn’t write down` });
+    L.skipTo = y;
+  }
+
+  // ---------- debts and investments ----------
+  const firstDebt = (L) => L.debts.reduce((top, d) => (!top || d.rate > top.rate ? d : top), null);
+  const debtCost = (L) => sum(L.debts, (d) => d.balance * d.rate / 100);
+  function payDebt(L, id, n, today) {
+    const d = L.debts.find((x) => x.id === id);
+    const pay = Math.min(n, d.balance);
+    addSaving(L, today, pay, 'out', `Paid off ${d.name}`);
+    d.balance = r2(d.balance - pay);
+    L.debts = L.debts.filter((x) => x.balance > 0);
+  }
+  function investMoney(L, n, today) {
+    addSaving(L, today, n, 'invest', 'Invested');
+    L.invest.value = r2(L.invest.value + n);
+  }
+
+  // ---------- when work becomes optional ----------
+  // Everything is in today's dollars: `real` is growth after inflation, `draw` the share of the
+  // money you can spend each year without running out. `pension` is CPP plus OAS from 65.
+  // Costs with an end (a mortgage, a child) need a pot that covers what is left of them; costs
+  // without one (`years: null`) change what every later year costs. `wait` is money kept safe for
+  // a home: until that age it grows like a savings account.
+  const LAST_AGE = 90, PENSION_AGE = 65;
+  function freedom(f) {
+    const monthly = (real) => Math.pow(1 + real / 100, 1 / 12);
+    const later = monthly(f.real), wait = f.wait || { until: 0, real: 0 }, waiting = monthly(wait.real), pension = f.pension || 0;
+    const costs = f.events.filter((e) => e.monthly);
+    const running = (a) => sum(costs.filter((e) => a >= e.age && (e.years === null || a < e.age + e.years)), (e) => e.monthly);
+    const enough = (a) => {
+      const forever = sum(costs.filter((e) => e.years === null && (a >= e.age || e.monthly > 0)), (e) => e.monthly);
+      const ending = sum(costs.filter((e) => e.years !== null), (e) => e.monthly * 12 * Math.max(0, Math.min(e.years, e.age + e.years - a)));
+      const ahead = sum(f.events.filter((e) => e.once && e.age > a), (e) => e.once);
+      return Math.max(0, f.living + forever - f.later - pension) * 12 / (f.draw / 100) + pension * 12 * Math.max(0, PENSION_AGE - a) + ending + ahead;
+    };
+    const path = [{ age: f.age, value: Math.round(f.have) }];
+    const done = (a) => ({ target: Math.round(enough(a)), age: Math.round(a * 10) / 10, path });
+    if (f.have >= enough(f.age) - 1) return done(f.age);
+    let bal = f.have;
+    for (let m = 0; m < (LAST_AGE - f.age) * 12; m++) {
+      const a = f.age + m / 12, next = f.age + (m + 1) / 12;
+      const once = sum(f.events.filter((e) => e.once && Math.round(Math.max(0, e.age - f.age) * 12) === m), (e) => e.once);
+      const income = f.income * Math.pow(1 + f.raise / 100, Math.floor(m / 12));
+      bal = (bal + income - f.living - running(a)) * (a < wait.until ? waiting : later) - once;
+      if ((m + 1) % 12 === 0) path.push({ age: next, value: Math.round(bal) });
+      if (bal >= enough(next)) return done(next);
+    }
+    return { target: Math.round(enough(PENSION_AGE)), age: null, path };
+  }
+  function search(ok, lo, hi) { // the boundary between numbers that work and numbers that don't, to the dollar
+    if (!ok(lo)) return null;
+    if (ok(hi)) return hi;
+    while (Math.abs(hi - lo) > 1) { const mid = Math.round((lo + hi) / 2); if (ok(mid)) lo = mid; else hi = mid; }
+    return lo;
+  }
+  const freeBy = (f, age) => { const a = freedom(f).age; return a !== null && a <= age; };
+  const livingFor = (f, age) => search((n) => freeBy({ ...f, living: n }, age), 0, Math.floor(f.income));
+  const ageOn = (goal, today) => goal.age + daysBetween(goal.on, today) / 365.25;
+
+  // ---------- a first home in Canada ----------
+  // Rules as published in December 2026: down payment (FCAC), insurance premiums and the 39% / 44%
+  // limits (CMHC), the stress test (OSFI), FHSA limits and the first-time buyer rebates (CRA).
+  const HOME = { closing: 0.03, propertyTax: 0.01, repairs: 0.01, heat: 125, gds: 0.39, tds: 0.44, fhsaYear: 8000, fhsaLife: 40000 };
+
+  const minDown = (price) => (price >= 1500000 ? price * 0.2 : Math.min(price, 500000) * 0.05 + Math.max(0, price - 500000) * 0.1);
+  function insurance(price, down, years) {
+    const loan = price - down;
+    const ltv = loan / price;
+    if (ltv <= 0.8) return 0;
+    const pct = (ltv <= 0.85 ? 2.8 : ltv <= 0.9 ? 3.1 : 4) + (years > 25 ? 0.2 : 0);
+    return Math.round(loan * pct / 100);
+  }
+  // Canadian fixed mortgages compound twice a year, not monthly.
+  const monthRate = (rate) => Math.pow(1 + rate / 200, 1 / 6) - 1;
+  function mortgagePayment(loan, rate, years) {
+    const i = monthRate(rate), n = years * 12;
+    return i === 0 ? loan / n : loan * i / (1 - Math.pow(1 + i, -n));
+  }
+  const stressRate = (rate) => Math.max(rate + 2, 5.25);
+
+  function homeCosts({ price, down, rate, years }) {
+    const premium = insurance(price, down, years);
+    const loan = price - down + premium;
+    return { loan, premium, payment: mortgagePayment(loan, rate, years), taxMonthly: price * HOME.propertyTax / 12, heat: HOME.heat };
+  }
+  // The most expensive home that passes both tests: enough saved, and enough salary at the stress-test rate.
+  function homeReach({ gross, savings: have, rate, years, debts, partner }) {
+    const pay = (gross + partner) / 12;
+    const downAt = (p) => have - Math.round(p * HOME.closing);
+    const saved = (p) => downAt(p) >= minDown(p);
+    const earned = (p) => {
+      const c = homeCosts({ price: p, down: Math.min(p, downAt(p)), rate, years });
+      const housing = mortgagePayment(c.loan, stressRate(rate), years) + c.taxMonthly + c.heat;
+      return housing <= pay * HOME.gds && housing + debts <= pay * HOME.tds;
+    };
+    let lo = 0, hi = 3000;
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (saved(mid * 1000) && earned(mid * 1000)) lo = mid; else hi = mid - 1; }
+    const price = lo * 1000;
+    return { price, down: downAt(price), closing: Math.round(price * HOME.closing), limit: saved(price + 1000) ? 'income' : 'savings' };
+  }
+
+  // FHSA money comes off taxable income, so each year's contribution brings a refund the next spring.
+  function homeSavings({ have, monthly, months, growth, fhsa, marginal, fhsaUsed }) {
+    const g = Math.pow(1 + growth / 100, 1 / 12);
+    let total = have, refunds = 0, year = 0, life = fhsaUsed;
+    for (let m = 1; m <= months; m++) {
+      total = total * g + monthly;
+      const into = fhsa ? Math.max(0, Math.min(monthly, HOME.fhsaYear - year, HOME.fhsaLife - life)) : 0;
+      year += into; life += into;
+      if (m % 12 === 0 || m === months) { const back = year * marginal / 100; refunds += back; total += back; year = 0; }
+    }
+    return { saved: r2(have + monthly * months), refunds: r2(refunds), total: r2(total) };
+  }
+  function homeMonthly(q) {
+    const need = q.price * (q.downPct / 100 + HOME.closing);
+    return search((n) => homeSavings({ ...q, monthly: n }).total >= need, Math.ceil(need), 0);
+  }
+  // Newly built homes only, first-time buyers only, agreement signed before 2031. The federal rebate
+  // is the 5% GST; Ontario's follows the same rules for its 8%. Both fade out from $1M to $1.5M.
+  function newHomeRebate(price, signed, province) {
+    if (signed >= '2031-01-01' || price >= 1500000) return 0;
+    const rate = province === 'ON' ? 0.13 : 0.05;
+    return Math.round(rate * (price <= 1000000 ? price : 1000000 * (1500000 - price) / 500000));
+  }
+
+  // ---------- the Canadian year ----------
+  // Limits come from the CRA's published table; years it has not announced are never guessed.
+  const TFSA = { 2025: 7000, 2026: 7000, 2027: 7500 };
+  const SEASONS = [
+    { id: 'fhsa', from: '12-01', to: '12-31', go: 'goals', firstHome: true, text: (y) => `Open an FHSA by December 31, even an empty one, and ${y}’s $8,000 of room is yours to use next year. Money put in cuts your tax, and comes out tax-free for a first home.` },
+    { id: 'boxing', from: '12-24', to: '01-02', go: 'wants', text: () => 'Boxing Week. A sale price is still money going out, so put it on the Wants list first.' },
+    { id: 'room', from: '01-03', to: '01-31', go: 'goals', text: (y) => `${TFSA[y] ? `$${TFSA[y].toLocaleString('en-CA')} of new TFSA room opened on January 1.` : 'New TFSA room opened on January 1. Look up this year’s limit on canada.ca.'} Count your room from your own records: the CRA site is a year behind until spring.` },
+    { id: 'rrsp', from: '02-01', to: '03-01', go: 'goals', text: () => 'RRSP money put in by about March 1 still counts for last year’s taxes.' },
+    { id: 'taxes', from: '03-02', to: '04-30', go: 'moneyin', text: () => 'File your taxes by April 30, even if you earned nothing: benefits are worked out from the return. You already live without the refund, so set it aside whole.' },
+    { id: 'summer', from: '05-15', to: '08-15', go: 'yearly', text: () => 'Summer is short and expensive. If there is a trip coming, give it a jar.' },
+    { id: 'school', from: '08-16', to: '09-15', go: 'wants', text: () => 'Back-to-school deals are for things you need. For the rest, there is the Wants list.' },
+    { id: 'heating', from: '10-01', to: '10-31', go: 'bills', text: () => 'Heating season. Raise the hydro or gas bill to its winter size now, so your daily number stays true.' },
+    { id: 'tires', from: '11-01', to: '11-19', go: 'yearly', text: (y, prov) => (prov === 'QC' ? 'Quebec requires winter tires from December 1 to March 15. Is there a jar for them?' : 'Winter tires, boots, a coat. Is there a jar for them?') },
+    { id: 'blackfriday', from: '11-20', to: '12-01', go: 'wants', text: () => 'Black Friday. Anything you did not want last week goes on the Wants list, not in the cart.' },
+    { id: 'gifts', from: '12-02', to: '12-23', go: 'yearly', text: () => 'Decide the total for gifts before you buy the first one.' },
+  ];
+  function seasonNotes(today, province, wantsFhsa) {
+    const md = today.slice(5);
+    return SEASONS.filter((s) => wantsFhsa || !s.firstHome).filter((s) => (s.from <= s.to ? md >= s.from && md <= s.to : md >= s.from || md <= s.to))
+      .map((s) => ({ id: s.id, go: s.go, text: s.text(Number(today.slice(0, 4)), province) }));
+  }
+
+  // What the next twelve months of paydays set aside if every one is stamped.
+  function yearAside(L, today) {
+    const s = L.settings, n = usualCheques(s.pay), key = periodOf(today).key;
+    let total = 0;
+    for (let i = 1; i <= 12; i++) paydaysIn(s.pay, shiftPeriod(key, i)).forEach((d, at) => { total += toMove(s, s.pay.amount, at >= n); });
+    return total;
+  }
+
+  // ---------- the goals, read together from one ledger ----------
+  const MARGINAL = 30; // about what the FHSA gives back per $100 on a middle income
+  function goals(L, today) {
+    const S = L.settings, H = L.home, G = L.goal, n = usualCheques(S.pay);
+    const cashNow = savings(L), have = r2(cashNow + L.invest.value), age = ageOn(G, today);
+    const living = r2(S.livingBase - n * toMove(S, S.livingBase / n, false)), aside = r2(yearAside(L, today) / 12);
+    const rent = sum(L.bills.filter((b) => /rent/i.test(b.name)), amount);
+
+    const homeAge = Math.max(H.age, Math.ceil(age)), homeYear = Number(G.on.slice(0, 4)) + homeAge - G.age, months = Math.max(1, Math.round((homeAge - age) * 12));
+    const q = { have, months, growth: H.growth, fhsa: H.fhsa, marginal: MARGINAL, fhsaUsed: H.fhsaUsed };
+    const saved = homeSavings({ ...q, monthly: aside }), cushion = r2(living * 3), forHome = Math.max(0, saved.total - cushion);
+    const debts = sum(L.debts, (d) => Math.max(d.balance * 0.03, 10)); // lenders count 3% of a balance as its payment
+    const reach = homeReach({ gross: H.gross, savings: forHome, rate: H.rate, years: H.years, debts, partner: H.partner });
+    const price = H.price || reach.price, closing = Math.round(price * HOME.closing);
+    const down = Math.min(price, Math.max(minDown(price), forHome - closing));
+    const cost = homeCosts({ price, down, rate: H.rate, years: H.years });
+    const own = cost.payment + cost.taxMonthly + cost.heat + price * HOME.repairs / 12;
+    const share = H.gross ? H.gross / (H.gross + H.partner) : 1, mine = Math.round(own * share);
+    const extra = mine - Math.round(rent), after = Math.round(aside) - extra;
+
+    const buying = H.on && price > 0, start = Math.max(homeAge, age), payment = Math.round(cost.payment * share);
+    const events = [...G.events, ...(buying ? [
+      { name: 'FHSA refunds', age, once: 0, monthly: -saved.refunds / months, years: months / 12 },
+      { name: 'Mortgage', age: start, once: down + closing, monthly: payment, years: H.years },
+      { name: 'Upkeep instead of rent', age: start, once: 0, monthly: mine - payment - rent, years: null },
+    ] : [])];
+    const plan = {
+      age, have, living, income: r2(living + aside), real: G.real, draw: G.free >= 60 ? 4 : 3.5, later: G.later, raise: G.raise,
+      pension: G.pension, wait: buying ? { until: start, real: H.growth } : null, events,
+    };
+    return { age, have, cashNow, living, aside, rent, homeAge, homeYear, months, q, saved, cushion, forHome, reach, price, closing, down, cost, own, share, mine, extra, after, plan, free: freedom(plan) };
+  }
+
+  // ---------- the seven stamps ----------
+  const isWritten = (L, day) => L.quiet.includes(day) || L.entries.some((e) => e.date === day);
+
+  function habits(L, today) {
+    const p = periodOf(today);
+    const m = L.months[p.key];
+    const inMonth = within(p.start, p.end);
+    let days = 0;
+    for (let i = 0; i < 7; i++) if (isWritten(L, addDays(today, -i))) days++;
+    const due = m.cheques.filter((c) => c.date <= today || c.stamped);
+    const k = kaizenStatus(L, p.key, today);
+    const reused = L.wants.filter((w) => (w.status === 'kept' || w.status === 'fixed') && w.closed >= p.start && w.closed <= p.end).length
+      + L.savings.filter((s) => s.kind === 'sold').filter(inMonth).length;
+    const learned = TOPICS.filter((t) => L.invest.notes[t]).length;
+    const craft = craftStats(L.craft.log, today);
+    return [
+      { id: 'kakeibo', done: days >= 5, n: days, of: 7 },
+      { id: 'hachibu', done: due.length > 0 && due.every((c) => c.stamped && c.moved >= c.move), n: due.filter((c) => c.moved > 0).length, of: m.cheques.length, rest: !!L.lean },
+      { id: 'kaizen', done: !!k && k.state === 'kept', state: k ? k.state : null },
+      { id: 'mottainai', done: reused > 0, n: reused },
+      { id: 'shoshin', done: learned === TOPICS.length, n: learned, of: TOPICS.length },
+      { id: 'gaman', done: !!L.invest.letter },
+      { id: 'shokunin', done: craft.days7 >= 5, n: craft.days7, of: 7 },
+    ];
+  }
+
+  // The laptop keeps daily copies by itself. A phone has only the one ledger, so it asks.
+  const copyDue = (L, today) => today >= (L.nextCopy || addDays(L.started, 14));
+
+  // One thing at a time, the most urgent first.
+  function nextStep(L, today, phone) {
+    const m = L.months[periodOf(today).key];
+    if (!m || !m.opened) return { id: 'open' };
+    const pay = duePaydays(L, today)[0];
+    if (pay) return { id: 'payday', cheque: pay };
+    const want = dueWants(L, today)[0];
+    if (want) return { id: 'want', want };
+    const blank = blankDays(L, today);
+    if (blank >= 3) return { id: 'catchup', days: blank, from: addDays(today, -blank) };
+    if (blank) return { id: 'yesterday', date: addDays(today, -1) };
+    if (phone && copyDue(L, today)) return { id: 'copy' };
+    if (!m.kaizen) return { id: 'kaizen' };
+    if (!isWritten(L, today)) return { id: 'write' };
+    if (L.craft.name && !L.craft.log[today]) return { id: 'craft' };
+    return { id: 'done' };
+  }
+
+  return {
+    r2, sum, money, parseAmount, PROVINCES, taxOf, withTax,
+    iso, addDays, daysBetween, periodOf, shiftPeriod, usualCheques, paydaysIn, toMove,
+    CATS, catOf, uid, newLedger, ensureMonth, monthView, echo, leaks, guessCat,
+    stampPayday, duePaydays, nextPayday, addSaving, savings, niceStep, kaizenIdeas, chooseKaizen, kaizenStatus,
+    wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
+    jar, addYearly, payYearly, moneyIn, fromSavings, removeEntry, startLean, endLean, runway, blankDays, catchUp,
+    firstDebt, debtCost, payDebt, investMoney, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
+    TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
+  };
+});

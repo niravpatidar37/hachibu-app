@@ -1,0 +1,127 @@
+// The less ordinary days: money that isn't a paycheque, returns, emergencies, lost income.
+// And the once-a-month page: the four kakeibo questions, and one kaizen step.
+'use strict';
+
+function otherCard() {
+  const L = App.state();
+  const item = (title, text, f) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, title), h('br'), h('span', { class: 'sub small' }, text))));
+  openCard('What happened?', h('ul', { class: 'rows' },
+    item('Money came in', 'Tax refund, benefit, bonus, gift, side work', moneyInCard),
+    item('I got money back', 'A return, a refund, a friend paid their share', returnCard),
+    item('An emergency', 'Pay it from savings, so the month survives', emergencyCard),
+    L.lean ? item('I’m earning again', 'Bring back paydays and the plan', leanCard) : item('I lost income, or I’m on leave', 'Layoff, parental leave, illness, studies', leanCard),
+    item('My pay changed', 'A raise, a new job, different paydays', () => openSettings()),
+    item('A cost that comes once a year', 'Winter tires, gifts, a flight home', yearlyCard)));
+}
+
+const KINDS = [['tax', 'Tax refund', 1], ['benefit', 'Benefit', 0.2], ['bonus', 'Bonus', 1], ['gift', 'Gift', 1], ['side', 'Side work', 1], ['other', 'Something else', 0.2]];
+function moneyInCard() {
+  let kind = 'tax';
+  const n = moneyBox(0), aside = moneyBox(0), hint = h('small');
+  const say = { tax: 'You already live without it, so all of it can go to savings.', benefit: 'The Groceries and Essentials Benefit, child benefit, Trillium. Use most of it for what it is meant for.', bonus: 'Your life already runs on your pay. A bonus can go straight past it.', gift: 'Keep a little to enjoy if you like.', side: 'No tax is taken off side work. Keep about a quarter of it untouched for April.', other: 'Set a share aside before the rest gets spent.' };
+  const fill = () => { const v = C.parseAmount(n.input.value); if (v) aside.input.value = C.money(round(v * KINDS.find((k) => k[0] === kind)[2])).digits; hint.textContent = say[kind]; };
+  n.input.addEventListener('input', fill); fill();
+  const asideField = field('How much to set aside', aside); asideField.append(hint);
+  openCard('Money came in', form(() => {
+    const a = n.read(), b = aside.read(true);
+    if (a === null || b === null || b > a) { aside.input.classList.toggle('bad', b > a); return; }
+    closeCard();
+    change((L) => C.moneyIn(L, { kind, amount: a, aside: b }, App.today), b === a ? `${cashText(b)} set aside.` : `${cashText(b)} set aside, ${cashText(a - b)} added to this month.`);
+  }, choices(KINDS, kind, (v) => { kind = v; fill(); }, 'What it was'), field('How much', n), asideField, h('button', { class: 'go' }, 'Write it down')));
+}
+
+function returnCard() {
+  const n = moneyBox(0), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Jacket, Ravi’s half of dinner' });
+  openCard('I got money back', form(() => {
+    const a = n.read();
+    if (a === null) return;
+    closeCard();
+    change((L) => L.entries.push({ id: C.uid(), date: App.today, amount: -a, note: note.value.trim() || 'Money back', cat: C.guessCat(note.value, L) || 'shopping' }), `${cashText(a)} back in this month.`);
+  }, field('How much', n), field('What for', note), h('button', { class: 'go' }, 'Write it down')));
+}
+
+function emergencyCard() {
+  const have = C.savings(App.state());
+  const n = moneyBox(0), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Brakes, a root canal, a flight home' });
+  openCard('An emergency', [h('p', null, 'This is what the savings are for. You have ', cash(have), ' in cash savings.'), form(() => {
+    const a = n.read();
+    if (a === null) return;
+    closeCard();
+    change((L) => C.fromSavings(L, { amount: a, note: note.value.trim() || 'Emergency', cat: 'unexpected' }, App.today), `${cashText(a)} paid from savings.`);
+  }, field('How much', n), field('What for', note), h('button', { class: 'go' }, 'Pay it from savings'))]);
+}
+
+function leanCard() {
+  const L = App.state();
+  if (L.lean) {
+    const months = C.runway(L);
+    return openCard('Lean months', [
+      h('p', null, months === Infinity ? 'What comes in covers the smaller budget, so savings are not being used.' : ['At this pace your savings last about ', h('span', { class: 'mark' }, h('b', null, count(months, 'month'))), '.']),
+      h('p', { class: 'sub' }, `Living on ${cashText(L.lean.budget)} a month with ${cashText(L.lean.monthly)} coming in, since ${shortDay(L.lean.since)}. Paydays and the set-aside are resting.`),
+      h('div', { class: 'line' }, h('button', { type: 'button', class: 'go', onclick: () => { closeCard(); change((X) => C.endLean(X, App.today), 'Welcome back. The plan is on again.'); } }, 'I’m earning again'), h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); openSettings(); } }, 'My new pay is different')),
+    ]);
+  }
+  const v = C.monthView(L, App.today.slice(0, 7), App.today);
+  let reason = 'layoff';
+  const monthly = moneyBox(0, { placeholder: '0' }), budget = moneyBox(round(Math.max(v.bills + (v.limit - v.bills) * 0.7, 0)));
+  const out = h('p');
+  const show = () => {
+    const a = C.parseAmount(monthly.input.value) || 0, b = C.parseAmount(budget.input.value) || 0;
+    const gap = b - a, months = gap > 0 ? Math.floor(C.savings(L) / gap) : Infinity;
+    put(out, months === Infinity ? 'That covers the month without touching savings.' : ['Your savings would last about ', h('span', { class: 'mark' }, h('b', null, count(months, 'month'))), '.']);
+  };
+  for (const x of [monthly, budget]) x.input.addEventListener('input', show);
+  show();
+  openCard('Lost income, or on leave', [h('p', null, 'The plan rests until you are earning again: no paydays to stamp, nothing to set aside, a smaller month to live on.'), form(() => {
+    const a = monthly.read(true), b = budget.read();
+    if (a === null || b === null) return;
+    closeCard();
+    change((X) => C.startLean(X, { reason, monthly: a, budget: b }, App.today), 'Lean months started.');
+  }, choices([['layoff', 'Layoff'], ['leave', 'Parental leave'], ['sick', 'Illness'], ['studies', 'Studies']], reason, (x) => { reason = x; }, 'What happened'),
+    field('What will come in each month', monthly, 'EI pays up to 55% of insurable pay, at most $729 a week for claims in 2026. Apply right away, even before your record of employment arrives.'),
+    field('What you can live on each month', budget, `Bills are ${cashText(v.bills)} of it.`), out, h('button', { class: 'go' }, 'Start lean months'))]);
+}
+
+// ---------- the monthly page: four questions ----------
+function openMonth() {
+  const L = App.state(), v = C.monthView(L, App.today.slice(0, 7), App.today), S = L.settings;
+  const last = C.shiftPeriod(v.key, -1).key;
+  const old = L.months[last] && C.monthView(L, last, App.today);
+  const kept = L.months[last] && L.months[last].kaizen && C.kaizenStatus(L, last, App.today);
+  const bills = L.bills.map((b) => ({ b, box: moneyBox(b.amount, { 'aria-label': b.name, oninput: () => show() }) }));
+  const out = h('p'), pctOut = h('b', null, S.savePct + '%');
+  const slide = range({ min: 5, max: 70, value: S.savePct, 'aria-label': 'Percent set aside', oninput: () => { pctOut.textContent = slide.value + '%'; show(); } });
+  const trial = () => { const X = structuredClone(L); X.settings.savePct = Number(slide.value); X.bills.forEach((b, i) => { b.amount = C.parseAmount(bills[i].box.input.value) || 0; }); C.ensureMonth(X, App.today); return C.monthView(X, v.key, App.today); };
+  const show = () => { const t = trial(); put(out, 'Set aside ', cash(t.setAside), ', live on ', cash(t.limit), '. After bills that is ', t.pot > 0 ? h('span', { class: 'mark' }, cash(t.usualDay), ' a day') : h('span', { class: 'mark' }, 'nothing left for the days'), '.'); };
+  show();
+  openCard(monthName(v.key), [
+    old && h('p', { class: 'sub' }, `${monthName(last, { month: 'long' })}: ${cashText(old.moved)} set aside, ${old.left >= 0 ? cashText(old.left) + ' to spare' : cashText(-old.left) + ' past the line'}.${kept ? (kept.state === 'kept' ? ' You kept your small step.' : ' The small step slipped, and that is fine.') : ''}`),
+    form(() => {
+      const t = bills.map((x) => x.box.read(true));
+      if (t.includes(null)) return;
+      closeCard();
+      change((X) => { X.settings.savePct = Number(slide.value); X.bills.forEach((b, i) => { b.amount = t[i]; }); X.bills = X.bills.filter((b) => b.amount > 0); X.months[v.key].opened = App.today; });
+      kaizenCard();
+    }, h('h2', null, 'How much money is coming in?'), h('p', null, L.lean ? 'Lean month: no paydays.' : v.cheques.length ? [`${count(v.cheques.length, 'payday')}: ${v.cheques.map((c) => shortDay(c.date)).join(', ')}. In all `, cash(v.income), '.', v.cheques.some((c) => c.extra) && ' One is an extra, so all of it can be set aside.'] : 'No payday this month.'),
+      h('h2', null, 'How much do I want to save?'), h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, pctOut),
+      h('h2', null, 'How much am I going to spend?'), bills.length ? h('div', { class: 'grid2' }, bills.map((x) => field(x.b.name, x.box))) : null, out,
+      h('h2', null, 'How can I make this better?'), h('p', { class: 'sub' }, 'Last question on the next card.'), h('button', { class: 'go' }, 'Next'))]);
+}
+
+// ---------- kaizen ----------
+function kaizenText(k) {
+  if (k.type === 'fewer') return `${k.name}: ${k.allow} times at most, down from ${k.was}`;
+  if (k.type === 'cancel') return `Cancel ${k.name}`;
+  if (k.type === 'more') return `Set aside ${cashText(k.add)} more a month`;
+  return k.text;
+}
+function kaizenCard() {
+  const L = App.state(), ideas = C.kaizenIdeas(L, App.today);
+  const pick = (i) => { closeCard(); App.freshHabit = 'kaizen'; change((X) => C.chooseKaizen(X, i, App.today), 'Step chosen.'); };
+  const own = h('input', { type: 'text', maxlength: 80, placeholder: 'Lunch from home on Tuesdays' });
+  openCard('One small step', [
+    h('p', null, ideas.length > 1 ? 'These come from what you wrote down.' : 'After a week or two of writing, ideas from your own spending will show up here.'),
+    h('ul', { class: 'rows' }, ideas.map((i) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => pick(i) }, h('span', null, h('b', null, kaizenText(i)), h('br'), h('span', { class: 'sub small' }, i.type === 'more' ? 'Starts with the next payday' : `Keeps about ${cashText(i.saves)} a month`)), h('span', { class: 'sub' }, 'Choose'))))),
+    form(() => { if (own.value.trim()) pick({ type: 'own', text: own.value.trim() }); else own.classList.add('bad'); }, field('Or your own', own), h('button', { class: 'alt' }, 'Choose mine')),
+  ]);
+}
