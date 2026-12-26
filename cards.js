@@ -4,23 +4,25 @@
 
 function otherCard() {
   const L = App.state();
-  const item = (title, text, f) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, title), h('br'), h('span', { class: 'sub small' }, text))));
+  const item = cardRow;
   openCard('What happened?', h('ul', { class: 'rows' },
     item('Money came in', 'Tax refund, benefit, bonus, gift, side work', moneyInCard),
-    item('I got money back', 'A return, a refund, a friend paid their share', returnCard),
+    item('I shared a bill with friends', 'Who paid, your part, and who still owes whom', friendsCard),
+    item('I got money back', 'A return, a refund', returnCard),
+    item('I cancelled a subscription', 'Or a bill changed or ended', () => { closeCard(); go('ledger', 'bills'); }),
     C.openDebts(L, App.today).length > 0 && item('I sent something extra to a loan', 'On top of the regular payment', () => extraCard(C.firstDebt(L, App.today))),
     item('Something for the car', 'Gas, an oil change, brakes, tires, a repair', () => carCard()),
     item('An emergency', 'Pay it from savings, so the month survives', emergencyCard),
     L.lean ? item('I’m earning again', 'Bring back paydays and the plan', leanCard) : item('I lost income, or I’m on leave', 'Layoff, parental leave, illness, studies', leanCard),
     item('My pay changed', 'A raise, a new job, different paydays', () => openSettings()),
-    item('A cost that comes once a year', 'Winter tires, gifts, a flight home', yearlyCard)));
+    item('A cost that comes once a year', 'Winter tires, gifts, a flight home', () => yearlyCard())));
 }
 
 // Every part of the app and where it lives, so nothing has to be searched for.
 const WHERE = [
-  ['Every day', [['What is left for today', () => go('today')], ['Write down what you spent', () => go('today', 'write')], ['The next thing to do', () => go('today', 'next')], ['Money in, a refund, an emergency, lost income', otherCard], ['The month as a stamp card', () => go('today', 'stamps')], ['The seven habits', () => go('today', 'habits')]]],
-  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['Bills and subscriptions', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
-  ['Debt', [['What you owe', () => go('ledger', 'debts')], ['What each payment does', () => go('ledger', 'each')], ['Every payment to the last one', () => go('ledger', 'years')], ['Four Japanese ways to be done sooner', () => go('ledger', 'sooner')], ['Before you send extra', () => go('ledger', 'rules')]]],
+  ['Every day', [['What is left for today', () => go('today')], ['Write down what you spent, today or earlier', () => go('today', 'write')], ['Shared with friends', friendsCard], ['The next thing to do', () => go('today', 'next')], ['Money in, a refund, an emergency, lost income', otherCard], ['The month as a stamp card', () => go('today', 'stamps')], ['The seven habits', () => go('today', 'habits')]]],
+  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
+  ['Debt', [['What you owe', () => go('ledger', 'debts')], ['What each payment does', () => go('ledger', 'each')], ['Change or remove a debt', () => go('ledger', 'each')], ['Every payment to the last one', () => go('ledger', 'years')], ['Four Japanese ways to be done sooner', () => go('ledger', 'sooner')], ['Before you send extra', () => go('ledger', 'rules')]]],
   ['Credit score', [['Where it stands', () => go('ledger', 'credit')], ['The plan to lift it', () => go('ledger', 'plan')], ['Your cards', () => go('ledger', 'cards')], ['What else can help', () => go('ledger', 'also')]]],
   ['Car', [['Gas, oil, brakes: each on its own', () => go('ledger', 'car')], ['What it needs next', () => go('ledger', 'service')], ['How much gas it uses', () => go('ledger', 'fuel')], ['Write a car cost', () => carCard()]]],
   ['Before you buy', [['Repair it, wait, or let it go', () => go('wants')], ['What you didn’t spend', () => go('wants', 'kept')], ['Sell what you don’t use', () => go('wants', 'sold')]]],
@@ -50,13 +52,35 @@ function moneyInCard() {
 }
 
 function returnCard() {
-  const n = moneyBox(0), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Jacket, Ravi’s half of dinner' });
-  openCard('I got money back', form(() => {
+  const open = C.openFriends(App.state()).filter((x) => x.way === 'back'), n = moneyBox(0), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Jacket, a deposit' });
+  openCard('I got money back', [open.length > 0 && h('div', null, h('p', { class: 'sub' }, 'From friends for a shared bill? Then tap it here.'), friendRows(open)), form(() => {
     const a = n.read();
     if (a === null) return;
     closeCard();
     change((L) => L.entries.push({ id: C.uid(), date: App.today, amount: -a, note: note.value.trim() || 'Money back', cat: C.guessCat(note.value, L) || 'shopping' }), `${cashText(a)} back in this month.`);
-  }, field('How much', n), field('What for', note), h('button', { class: 'go' }, 'Write it down')));
+  }, field('How much', n), field('What for', note), h('button', { class: 'go' }, 'Write it down'))]);
+}
+
+// ---------- shared with friends ----------
+const friendRows = (list) => h('ul', { class: 'rows' }, list.map((x) => cardRow(owes(x), `${x.note || C.catOf(x.cat).name}, ${day(x.date)}`, () => friendCard(x), cash(x.left))));
+function friendsCard() {
+  const open = C.openFriends(App.state()), begin = (way) => () => { closeCard(); App.draft = { ...blankDraft(), cat: 'eatout', picked: true, split: way && blankSplit(way) }; App.refocus = true; go('today', 'write'); };
+  openCard('Shared with friends', [open.length > 0 && friendRows(open), h('h2', null, open.length ? 'Another one' : 'Who paid?'), h('p', { class: 'sub' }, 'Only your own part is your spending, tax and tip included.'), h('ul', { class: 'rows' },
+    cardRow('I paid for everyone', 'Write the whole bill and your part. The rest waits here until it comes back.', begin('back')),
+    cardRow('A friend paid', 'Write your part now. When you send the money, tap it here, and it counts only once.', begin('out')),
+    cardRow('Everyone paid their own', 'Write what you paid. That’s all.', begin(null)))], true);
+}
+function friendCard(x) {
+  const line = App.state().entries.find((e) => e.id === x.ref), n = moneyBox(x.left), back = x.way === 'back', b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text);
+  openCard(owes(x), [h('p', null, cash(x.left), x.note ? [' for ', h('span', { class: 'hand' }, x.note)] : '', `, ${day(x.date)}. `, x.paid > 0 && `${cashText(x.paid)} is settled already. `, back ? 'It isn’t part of your spending.' : 'Your part counted that day, so sending it doesn’t count again.'),
+    form(() => {
+      const a = n.read(), rest = a === null ? 0 : C.r2(x.left - a);
+      if (a === null) return;
+      closeCard();
+      change((L) => C.squareUp(L, x.id, a, App.today), rest > 0 ? `${cashText(rest)} is still open.` : rest < 0 ? `Settled. The ${cashText(-rest)} on top ${back ? 'makes your part smaller' : 'counts as your spending'}.` : 'Settled.');
+    }, field(back ? 'What came in' : 'What you sent', n), h('div', { class: 'line' }, h('button', { class: 'go' }, back ? 'It came in' : 'I sent it'),
+      b('alt', back ? 'It isn’t coming back' : 'They treated me', () => { closeCard(); change((L) => C.letGo(L, x.id, App.today), back ? `${cashText(x.left)} counts as your spending now.` : 'Nice. It no longer counts as your spending.'); }))),
+    line ? b('quiet', 'Change or remove the line', () => editEntry(line)) : b('quiet', 'Remove it', () => { closeCard(); change((L) => { L.friends = L.friends.filter((y) => y.id !== x.id); }, 'Removed.'); })], true);
 }
 
 function emergencyCard() {
@@ -120,7 +144,7 @@ function openMonth() {
       const t = bills.map((x) => x.box.read(true));
       if (t.includes(null)) return;
       closeCard();
-      change((X) => { X.settings.savePct = Number(slide.value); X.bills.forEach((b, i) => { b.amount = t[i]; }); X.bills = X.bills.filter((b) => b.amount > 0); X.months[v.key].opened = App.today; });
+      change((X) => { X.settings.savePct = Number(slide.value); X.bills.forEach((b, i) => { b.amount = t[i]; }); X.bills = X.bills.filter((b) => b.amount > 0 || b.next); X.months[v.key].opened = App.today; });
       kaizenCard();
     }, h('h2', null, 'How much money is coming in?'), h('p', null, L.lean ? 'Lean month: no paydays.' : v.cheques.length ? [`${count(v.cheques.length, 'payday')}: ${v.cheques.map((c) => shortDay(c.date)).join(', ')}. In all `, cash(v.income), '.', v.cheques.some((c) => c.extra) && ' One is an extra, so all of it can be set aside.'] : 'No payday this month.'),
       h('h2', null, 'How much do I want to save?'), h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, pctOut),

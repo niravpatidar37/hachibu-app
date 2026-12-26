@@ -81,16 +81,17 @@ function cardsPart(v) {
     h('button', { type: 'button', class: v.bare.length ? 'quiet' : 'alt', onclick: () => debtForm(null, 'card') }, v.cards.length + v.bare.length ? 'Add another card' : 'Add a card')));
 }
 function cardCard(d) {
-  const x = C.creditView(App.state(), App.today).cards.find((y) => y.id === d.id), now = moneyBox(x.owed);
-  openCard(d.name, [h('div', null, h('p', { class: 'sub' }, `On it, as of ${day(x.seen)}`), h('span', { class: 'figure' }, cash(x.owed)), meter(x.used), h('p', { style: 'margin-top:8px' }, useText(x))),
-    h('div', { class: 'inset' }, balanceForm(d, now, 'What the bank’s app shows now')), x.owed > 0 && h('div', { class: 'inset' }, extraForm(d, { amount: x.pay })),
-    h('button', { type: 'button', class: 'quiet', onclick: () => debtForm(d) }, 'Change the limit, rate or statement day')], true);
+  const x = C.creditView(App.state(), App.today).cards.find((y) => y.id === d.id), now = moneyBox(x.owed), f = inPlan(d);
+  openCard(d.name, [h('div', null, h('p', { class: 'sub' }, f ? 'Still on it' : `On it, as of ${day(x.seen)}`), h('span', { class: 'figure' }, cash(x.owed)), meter(x.used), h('p', { style: 'margin-top:8px' }, useText(x))),
+    changeOr(d), f && h('div', null, h('p', null, pace(d, f)), h('p', { class: 'sub', style: 'margin-top:6px' }, nextText(d, C.nextLoanPayment(d, App.today)))),
+    h('div', { class: 'inset' }, balanceForm(d, now, 'What the bank’s app shows now')), f && h('div', { class: 'inset' }, plusForm(d)), x.owed > 0 && h('div', { class: 'inset' }, extraForm(d, { amount: x.pay })),
+    !f && x.owed > 0 && !d.full && h('button', { type: 'button', class: 'alt', onclick: () => payForm(d) }, 'Write down what I pay on it')], true);
 }
 const balanceForm = (d, box, label) => form(() => { const n = box.read(true); if (n === null) return; closeCard(); change((L) => C.cardBalance(L, d.id, n, App.today), `${d.name}: ${cashText(n)}.`); }, field(label, box), h('button', { class: 'alt' }, 'Write it down'));
 
 // ---------- the loan, and what else ----------
 function loanHelpPart(L) {
-  const d = C.openDebts(L, App.today).filter((x) => x.pay).sort((a, b) => C.owed(b, App.today) - C.owed(a, App.today))[0];
+  const d = C.openDebts(L, App.today).filter((x) => x.pay && !x.limit).sort((a, b) => C.owed(b, App.today) - C.owed(a, App.today))[0];
   if (!d) return null;
   const n = C.paidSoFar(d, App.today).payments, name = called(d);
   return partAt('loan-helps', `What ${name} does for your score`, h('ul', { class: 'plain' },

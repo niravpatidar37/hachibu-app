@@ -9,15 +9,16 @@ App.pages.today = () => {
     h('div', null, nextPart(L, v), glancePart(L), monthPart(L, v), seasonPart(L)));
 };
 
-// ---------- debt, credit and the car, one line each ----------
+// ---------- debt, credit, the car and friends, one line each ----------
 function glancePart(L) {
   const v = C.debtsView(L, App.today), s_ = C.creditView(L, App.today), now = C.carView(L, App.today).now, item = C.serviceBook(L, App.today)[0];
   const line = (name, text, right, anchor) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => go('ledger', anchor) }, h('span', null, h('b', null, name), h('span', { class: 'sub small', style: 'display:block' }, text)), right));
-  const start = (text) => h('span', { class: 'sub' }, text);
+  const start = (text) => h('span', { class: 'sub' }, text), open = C.openFriends(L), of = (way) => C.sum(open.filter((x) => x.way === way), (x) => x.left);
   return partAt('glance', 'At a glance', h('ul', { class: 'rows' },
     v.list.length ? line('Debt', v.end ? `gone by ${monthName(v.end.slice(0, 7))}` : v.rest ? `gone by ${monthName(v.rest.slice(0, 7))}, except ${v.stuck.map(called).join(' and ')}` : 'no last day yet', cash(round(v.total)), 'debts') : line('Debt', L.debts.some((d) => d.done) ? 'all of it is paid' : 'a car loan counts itself down here', start(L.debts.length ? 'none' : 'add it'), 'debts'),
     s_.score ? line('Credit score', s_.now ? `next: ${PLAN[s_.now.id][0].toLowerCase()}${PLAN[s_.now.id].slice(1)}` : s_.score.band.toLowerCase(), h('span', { class: 'amt' }, s_.score.last), 'credit') : line('Credit score', 'what lifts it, soonest first', start('write it'), 'credit'),
-    line('Car', item && item.state !== 'unknown' && item.state !== 'ok' ? `${item.name.toLowerCase()}: ${item.state === 'due' ? 'due now' : 'soon'}` : 'gas, oil, brakes, this month', now && now.total ? cash(round(now.total)) : start('start'), 'car')),
+    line('Car', item && item.state !== 'unknown' && item.state !== 'ok' ? `${item.name.toLowerCase()}: ${item.state === 'due' ? 'due now' : 'soon'}` : 'gas, oil, brakes, this month', now && now.total ? cash(round(now.total)) : start('start'), 'car'),
+    open.length > 0 && h('li', null, h('button', { type: 'button', class: 'row', onclick: friendsCard }, h('span', null, h('b', null, 'Friends'), h('span', { class: 'sub small', style: 'display:block' }, of('back') ? (of('out') ? `owe you, and you owe ${cashText(of('out'))}` : 'owe you') : 'you owe')), cash(of('back') || of('out'))))),
     h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'));
 }
 
@@ -36,7 +37,7 @@ function nowPart(L, v) {
         h('p', { class: 'sub' }, text[0]),
         bigNumber(v.status === 'ok' ? Math.floor(text[1]) : Math.ceil(text[1]), v.status !== 'ok'),
         h('p', null, text[2]),
-        v.partial && h('p', { class: 'sub small' }, `A short first page: you started on ${shortDay(v.from)}.`),
+        v.partial && h('p', { class: 'sub small' }, `A short first page: it began on ${shortDay(v.from)}. You can write down what you spent before that too. It doesn’t lower this number.`),
         v.lean && h('p', { class: 'small' }, h('span', { class: 'mark' }, 'Lean months'), ' ', h('button', { type: 'button', class: 'quiet', onclick: leanCard }, 'See how long savings last'))),
       bowl(v)));
 }
@@ -70,11 +71,42 @@ function bowl(v) {
 }
 
 // ---------- write it down ----------
-const blankDraft = () => ({ amount: '', note: '', cat: null, picked: false, date: App.today, car: null, carPicked: false, asIs: null });
+const blankDraft = () => ({ amount: '', note: '', cat: null, picked: false, date: App.today, car: null, carPicked: false, asIs: null, split: null });
+const blankSplit = (way) => ({ way, people: 2, mine: '', who: '' });
+// Shared with friends: who paid, and your own part, because only that is your spending. `d.split` remembers
+// what was picked, and `total` gives the amount written above. Read says undefined for a line nobody shared.
+function splitFields(d, total) {
+  const out = h('p', { class: 'sub', 'aria-live': 'polite' }), mine = moneyBox(0, { oninput: () => { d.split.mine = mine.input.value; say(); } }), box = h('div', { class: 'inset stack' });
+  const who = h('input', { type: 'text', maxlength: 40, autocomplete: 'off', placeholder: 'Raj and Priya', value: d.split ? d.split.who : '', oninput: () => { d.split.who = who.value; } });
+  const people = h('select', { onchange: () => { Object.assign(d.split, { people: Number(people.value), mine: '' }); fill(); } }, Array.from({ length: 11 }, (_, i) => h('option', { value: i + 2, selected: !!d.split && d.split.people === i + 2 }, `${i + 2}, with you`)));
+  const on = h('input', { type: 'checkbox', checked: !!d.split, onchange: () => { d.split = on.checked ? { ...blankSplit('back'), people: Number(people.value), who: who.value } : null; if (d.split) ways.set('back'); fill(); } });
+  const ways = choices([['back', 'I paid for everyone'], ['out', 'A friend paid']], d.split ? d.split.way : 'back', (x) => { d.split.way = x; fill(); }, 'Who paid');
+  const parts = h('div', { class: 'grid2' }, field('How many of you', people), field('Your part', mine)), part = () => (d.split.way === 'out' ? total() : /^[\s0.$]+$/.test(mine.input.value) ? 0 : C.parseAmount(mine.input.value));
+  const say = () => {
+    const n = total(), m = part(), back = d.split.way === 'back';
+    mine.input.classList.remove('bad'); out.classList.remove('oops');
+    put(out, !n ? (back ? 'Write the whole bill above, with tax and tip.' : 'Write only your own part above, with tax and tip.') : !back ? [cash(n), ' is your part. It counts now, so it won’t count again when you send the money.'] : m === null || m >= n ? 'What was your own part?' : [cash(m), ' is your spending. ', cash(C.r2(n - m)), ' is on its way back to you.']);
+  };
+  const fill = () => { box.hidden = !d.split; if (!d.split) return; const n = total(); parts.hidden = d.split.way === 'out'; mine.input.value = d.split.mine || (n ? C.money(C.evenPart(n, d.split.people)).digits : ''); say(); };
+  put(box, ways, parts, field('With whom, if you like', who), out);
+  const el = h('div', { class: 'stack' }, tickLine(on, 'Shared with friends'), box);
+  el.look = fill;
+  el.read = () => {
+    if (!d.split) return undefined;
+    const n = total(), m = part(), ok = m !== null && (d.split.way === 'out' || m < n);
+    if (ok) return { way: d.split.way, mine: m, who: who.value.trim() };
+    mine.input.classList.add('bad'); out.classList.add('oops'); out.textContent = 'Your part has to be less than the whole bill. If all of it was yours, untick “Shared with friends”.';
+    return null;
+  };
+  fill();
+  return el;
+}
 function writePart(L) {
   const d = App.draft || (App.draft = blankDraft());
   const oops = h('p', { class: 'oops', role: 'alert' });
-  const boxes = digitBoxes(d.amount, (x) => { d.amount = x; oops.textContent = ''; ask.look(); }, 'How much, in dollars');
+  const boxes = digitBoxes(d.amount, (x) => { d.amount = x; oops.textContent = ''; ask.look(); split.look(); }, 'How much, in dollars'), split = splitFields(d, () => C.parseAmount(d.amount));
+  const heading = () => (d.date === App.today ? 'Write it down' : `Write it down for ${day(d.date)}`), title = h('span', null, heading());
+  const on = dayBox(d.date, { label: null, onchange: () => { if (!on.read()) return; d.date = on.input.value; title.textContent = heading(); nothing.hidden = !unwritten(); ask.look(); } });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kind of spending' });
   const more = carFields(d, false, (x) => { Object.assign(d, x); if ('car' in x) { d.carPicked = true; ask.look(); } oops.textContent = ''; });
   const ask = countedAsk(d, () => ({ note: d.note, amount: C.parseAmount(d.amount), date: d.date, car: d.cat === 'car' ? d.car : null }), () => { App.draft = blankDraft(); draw(); });
@@ -93,25 +125,28 @@ function writePart(L) {
   const submit = () => {
     const n = C.parseAmount(d.amount);
     if (n === null) { oops.textContent = 'Write the amount first.'; boxes.input.focus(); return; }
+    if (!on.read()) return;
     if (!ask.look()) { ask.show(); return; }
     if (!d.cat) { oops.textContent = 'Pick what kind of spending it was.'; return; }
+    const cut = split.read();
+    if (cut === null) return;
     const about = d.cat === 'car' ? more.read(d.date, n) : {};
     if (!about) return;
     const e = { id: C.uid(), date: d.date, amount: n, note: d.note.trim(), cat: d.cat, ...about };
     App.draft = blankDraft();
-    App.echo = e;
+    App.echo = cut ? { ...e, amount: cut.mine, cut: { ...cut, left: cut.way === 'back' ? C.r2(n - cut.mine) : n } } : e;
     App.refocus = window.matchMedia('(min-width: 821px)').matches;
     if (!App.refocus) document.activeElement?.blur(); // on a phone, put the keyboard away so the new number can be seen
-    change((X) => X.entries.push(e));
+    change((X) => { if (cut) C.share(X, e, cut); else X.entries.push(e); }, e.date !== App.today && `Written for ${shortDay(e.date)}.`); // today shows in the number at the top, another day doesn't
+    if (cut && !cut.mine) toast(`${owes({ ...cut })} ${cashText(n)}. None of it is your spending.`);
   };
-  const nothing = d.date === App.today && !C.isWritten(L, App.today);
-  return partAt('write', d.date === App.today ? 'Write it down' : `Write it down for ${day(d.date)}`,
+  const unwritten = () => d.date === App.today && !C.isWritten(L, App.today), nothing = h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today), hidden: !unwritten() }, 'I spent nothing today');
+  return partAt('write', title,
     form(submit, h('div', { class: 'stack' },
-      h('div', { class: 'line', style: 'gap:14px 24px' }, boxes, h('div', { style: 'flex:1 1 200px' }, note)),
-      ask, chips, more, oops,
+      h('div', { class: 'line', style: 'gap:14px 24px' }, boxes, h('div', { style: 'flex:1 1 200px' }, note), h('div', { style: 'flex:0 1 170px' }, on)),
+      ask, chips, more, split, oops,
       h('div', { class: 'line' }, h('button', { class: 'go' }, 'Write it down'),
-        nothing && h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today) }, 'I spent nothing today'),
-        d.date !== App.today && h('button', { type: 'button', class: 'alt', onclick: () => { App.draft = blankDraft(); draw(); } }, 'Back to today'),
+        nothing,
         h('button', { type: 'button', class: 'quiet', onclick: otherCard }, 'Something else happened')))),
     echoLine(L));
 }
@@ -130,6 +165,7 @@ function countedAsk(line, read, clear) {
     if (x.by === 'jar') return say(`${x.name} has its own jar, with ${cashText(C.jar(L, jar, App.today.slice(0, 7)))} in it.`, b('go', 'Pay it from the jar', then(() => jarCard(jar, amount))), anyway('Something else'));
     if (x.kind === 'loan') return say('Write a loan down once, and its payments count by themselves, down to the last one.', b('go', 'Write the loan down', then(() => debtForm(null, 'loan'))), anyway('Just write this line'));
     if (x.kind === 'card') return say('Paying a card isn’t new spending if you write down what you buy with it. Write the card itself down once, and you see it shrink.', b('go', 'Write the card down', then(() => debtForm(null, 'card'))), anyway('Just write this line'));
+    if (x.by === 'friend') { const y = C.openFriends(L).find((z) => z.id === x.id); return say(`Your part of ${y.note ? `“${y.note}”` : 'that'} counted on ${shortDay(y.date)} already. Is this you paying ${y.who || 'your friend'} back?`, b('go', 'Yes, that settles it', then(() => change((X) => C.squareUp(X, y.id, amount, App.today), 'Settled. It isn’t counted twice.'))), anyway('Something else')); }
     return say('A lease comes back every month, so it belongs with your bills. Written there once, it counts by itself.', b('go', 'Add it to my bills', then(() => billCard(null, { name: note.trim(), amount }))), anyway('Just write this line'));
   };
   el.look = () => { const now = read(), x = line.asIs === now.note ? null : C.counted(App.state(), now.note, now.amount, now.date, now.car); el.hidden = !x; if (x) put(el, ...answer(x, now)); return !x; };
@@ -140,10 +176,19 @@ function countedAsk(line, read, clear) {
 }
 const quietDay = (d) => { App.fresh = d; change((L) => { if (!L.quiet.includes(d)) L.quiet.push(d); }, `${cap(day(d))}: nothing spent.`); };
 
+// Who owes whom: "Raj owes you", "Raj and Priya owe you", "You owe Raj".
+const owes = (x) => (x.way === 'out' ? `You owe ${x.who || 'a friend'}` : !x.who ? 'Friends owe you' : `${cap(x.who)} ${/ and |,|&/.test(x.who) ? 'owe' : 'owes'} you`);
+// Where a line for an earlier day counts, when that isn't the money that is left now.
+function placeText(L, date) {
+  const now = App.today.slice(0, 7), from = L.months[now].from;
+  return date.slice(0, 7) < now ? ` It is on the page of ${monthName(date.slice(0, 7), { month: 'long' })}, so this month stays as it was.` : date < from ? ` Your first page began on ${shortDay(from)}, so it doesn’t lower what’s left. It shows under Where it went, in the ledger.` : '';
+}
 function echoLine(L) {
   const e = App.echo;
   if (!e || !L.entries.some((x) => x.id === e.id)) return null;
-  const c = C.catOf(e.cat);
+  const c = C.catOf(e.cat), what = e.cat === 'car' ? C.carOf(L, e.car).name.toLowerCase() : e.note && h('span', { class: 'hand' }, e.note), open = e.cut && ` ${owes(e.cut)} ${cashText(e.cut.left)}.`;
+  if (e.date !== App.today) return h('p', { class: 'echo' }, `Written for ${shortDay(e.date)}: `, cash(e.amount), what && [' for ', what], `.${placeText(L, e.date)}`, open);
+  if (open) return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), what && [' for ', what], '.', open);
   if (e.cat === 'car') return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), ` for ${C.carOf(L, e.car).name.toLowerCase()}. The car this month: `, h('span', { class: 'mark' }, cash(C.carMonth(L, App.today.slice(0, 7)).total)), '.');
   const r = C.echo(L, e.cat, App.today);
   if (c.kind === 'need' || r.count < 2) return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), e.note && [' for ', h('span', { class: 'hand' }, e.note)], '.');
@@ -161,24 +206,31 @@ function linesPart(L) {
 }
 
 function editEntry(e) {
-  const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount' });
-  const note = h('input', { type: 'text', value: e.note, maxlength: 80 });
-  const date = h('input', { type: 'date', value: e.date, max: App.today });
+  const L = App.state(), x = L.friends.find((y) => y.ref === e.id), remove = h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((X) => C.removeEntry(X, e.id), 'Line removed.'); } }, 'Remove this line');
+  if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), L.debts.some((d) => d.id === e.debt) ? '. Removing it puts it back on the loan.' : '.'), remove]);
+  if (e.src) return openCard(e.note || 'A line', [h('p', null, cash(e.amount), e.src === 'savings' ? ' paid from savings ' : ' paid from its jar ', day(e.date), '. Removing it puts the money back.'), remove]);
+  const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount', oninput: () => { split.look(); amountField.lastChild.textContent = ''; } }), amountField = field(x ? 'Your own part' : 'Amount', amount, ' ');
+  const note = h('input', { type: 'text', value: e.note, maxlength: 80 }), on = dayBox(e.date);
   const more = carFields({ ...e, car: e.car || C.carKind(e.note) || 'other' }), cat = h('select', { onchange: () => { more.hidden = cat.value !== 'car'; } }, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));
   more.hidden = e.cat !== 'car';
-  const back = h('input', { type: 'checkbox', checked: e.amount < 0 });
-  const remove = h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((L) => C.removeEntry(L, e.id), 'Line removed.'); } }, 'Remove this line');
-  if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), '. Removing it puts it back on the loan.'), remove]);
-  if (e.src) return openCard(e.note || 'A line', [h('p', null, cash(e.amount), e.src === 'savings' ? ' paid from savings ' : ' paid from its jar ', day(e.date), '. Removing it puts the money back.'), remove]);
+  const back = h('input', { type: 'checkbox', checked: e.amount < 0, onchange: () => { split.hidden = back.checked; } }), split = splitFields({ split: null }, () => C.parseAmount(amount.input.value));
+  split.hidden = !!x || e.amount < 0;
   openCard('Change this line', form(() => {
-    const n = amount.read();
-    if (n === null || !date.value || date.value > App.today) return;
-    const about = cat.value === 'car' ? more.read(date.value, n) : { car: undefined, km: undefined, litres: undefined };
+    const n = amount.read(), date = on.read(), cut = split.hidden ? undefined : split.read();
+    if (n === null || !date || cut === null) return;
+    const about = cat.value === 'car' ? more.read(date, x && e.whole ? e.whole : n) : { car: undefined, km: undefined, litres: undefined };
     if (!about) return;
+    if ((x && x.way === 'back' && n > e.whole) || !C.reshare(structuredClone(L), e.id, n, App.today)) { amount.input.classList.add('bad'); amountField.lastChild.textContent = x.way === 'back' ? `${cashText(C.r2(e.whole - x.paid))} at most: the whole bill was ${cashText(e.whole)}${x.paid ? `, and ${cashText(x.paid)} came back` : ''}.` : `You sent ${cashText(x.paid)} already, so it can’t be less.`; return; }
     closeCard();
-    change((L) => Object.assign(L.entries.find((x) => x.id === e.id), { amount: back.checked ? -n : n, note: note.value.trim(), date: date.value, cat: cat.value, ...about }), 'Line changed.');
-  }, field('Amount', amount), field('What it was for', note), field('Kind', cat), more, field('Date', date),
-    h('label', { class: 'tick' }, back, 'This is money I got back'),
+    const next = { amount: back.checked ? -n : n, note: note.value.trim(), date, cat: cat.value, ...about };
+    change((X) => {
+      const line = X.entries.find((y) => y.id === e.id);
+      if (x) { C.reshare(X, e.id, n, App.today); Object.assign(X.friends.find((y) => y.ref === e.id), { note: next.note, cat: next.cat, date }); }
+      Object.assign(line, next);
+      if (cut) C.share(X, line, cut);
+    }, 'Line changed.');
+  }, amountField, x && h('p', { class: 'sub' }, x.way === 'back' ? `The whole bill was ${cashText(e.whole)}. ` : 'A friend paid it. ', x.done ? 'It is settled.' : `${owes(x)} ${cashText(C.r2(x.amount - x.paid))}.`),
+    field('What it was for', note), field('Kind', cat), more, on, split, !x && tickLine(back, 'This is money I got back'),
     h('div', { class: 'line' }, h('button', { class: 'go' }, 'Save the change'), remove)));
 }
 
@@ -202,9 +254,14 @@ function nextPart(L, v) {
         go_('Let it go', () => change((X) => C.closeWant(X, w.id, 'kept', App.today), `Let go. ${cashText(w.price)} not spent.`)), alt('Buy it', () => buyCard(w)));
     }
     case 'freed': {
-      const d = step.debt, end = (keep) => () => { App.freshEye = d.id; change((X) => C.finishDebt(X, d.id, keep, App.today), keep ? `Both eyes. ${cashText(d.pay.amount + d.plus)} now goes to your savings each time instead.` : 'Both eyes. Well done.'); go('ledger', 'debts'); };
-      return h('section', { class: 'part next', id: 'next' }, h('div', { class: 'promise' }, daruma(false), h('div', null, h('h2', null, h('span', { class: 'hand' }, d.name), ' is paid off'), h('p', null, d.pay ? 'Paint the second eye. Your month is used to that payment, so keep it going, to yourself this time.' : 'Paint the second eye.'))),
-        h('div', { class: 'line' }, d.pay && go_('Paint it, and save the payment', end(true)), (d.pay ? alt : go_)(d.pay ? 'Just paint it' : 'Paint it', end(false))));
+      const d = step.debt, next = d.pay && C.firstDebt(L, App.today), X = next && structuredClone(L), month = (x) => monthName(x.end.slice(0, 7));
+      if (next) C.passOn(X, d.id, next.id, App.today);
+      const [was, will] = next ? [L, X].map((y) => C.together(y, App.today).of[next.id]) : [], paint = (f, said) => () => { App.freshEye = d.id; change(f, `Both eyes. ${said}`); go('ledger', 'debts'); };
+      const why = !d.pay ? '' : !next ? ' Your month is used to that payment, so keep it going, to yourself this time.' : ` Your month is used to that payment, and ${called(next)} is next.${will && will.end ? ` With it, that is gone by ${month(will)}${was && was.end ? ` instead of ${month(was)}` : ''}.` : ''}`;
+      return h('section', { class: 'part next', id: 'next' }, h('div', { class: 'promise' }, daruma(false), h('div', null, h('h2', null, h('span', { class: 'hand' }, d.name), ' is paid off'), h('p', null, `Paint the second eye.${why}`))),
+        h('div', { class: 'line' }, next && go_(`Paint it, and pay ${called(next)} with it`, paint((Y) => C.passOn(Y, d.id, next.id, App.today), `${cap(called(next))} gets that payment from now on. ${REAL}.`)),
+          d.pay && (next ? alt : go_)('Paint it, and save the payment', paint((Y) => C.finishDebt(Y, d.id, true, App.today), `${cashText(C.r2(d.pay.amount + d.plus))} now goes to your savings each time instead.`)),
+          (d.pay ? alt : go_)(d.pay ? 'Just paint it' : 'Paint it', paint((Y) => C.finishDebt(Y, d.id, false, App.today), 'Well done.'))));
     }
     case 'catchup': {
       const n = moneyBox(0, { 'aria-label': 'Everything that went out' });
@@ -257,7 +314,7 @@ function monthPart(L, v) {
   const cells = [];
   for (let i = 0; i < v.days; i++) {
     const d = C.addDays(v.start, i), mine = L.entries.some((e) => e.date === d), zero = L.quiet.includes(d);
-    const future = d > App.today || d < L.started;
+    const future = d > App.today;
     cells.push(h('div', { class: (d === App.today ? 'today' : '') + (future ? 'future' : ''), style: i === 0 && lead ? `grid-column:${lead + 1}` : null },
       future ? null : h('button', { type: 'button', 'aria-label': `${when(d, { month: 'long', day: 'numeric' })}: ${mine ? 'written' : zero ? 'nothing spent' : 'blank'}`, onclick: () => dayCard(d) }, mine ? stamp('済', true, App.fresh === d) : zero ? stamp('0', true, App.fresh === d) : null),
       h('small', null, i + 1)));
@@ -270,7 +327,7 @@ function dayCard(d) {
   openCard(when(d, { weekday: 'long', month: 'long', day: 'numeric' }), [
     list.length ? h('ul', { class: 'rows' }, list.map(entryRow), row('Total', cash(C.sum(list, (e) => e.amount)), 'sum')) : h('p', null, L.quiet.includes(d) ? 'Nothing spent that day.' : 'Nothing written for this day.'),
     h('div', { class: 'line' }, h('button', { type: 'button', class: 'go', onclick: () => { closeCard(); App.draft = { ...blankDraft(), date: d }; App.refocus = true; go('today'); } }, 'Add a line'),
-      !list.length && !L.quiet.includes(d) && h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); quietDay(d); } }, 'I spent nothing')),
+      !list.length && !L.quiet.includes(d) && d >= L.started && h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); quietDay(d); } }, 'I spent nothing')),
   ]);
 }
 

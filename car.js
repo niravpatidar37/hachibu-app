@@ -69,23 +69,22 @@ function carFields(e, known, keep = () => {}) {
 // One form for every car cost. From the service book the kind is known, and the cost may stay empty:
 // then only the day and the odometer are kept.
 function carForm(kind, known) {
-  const L = App.state(), first = [App.today.slice(0, 7) + '-01', L.started].sort().at(-1), name = (id) => C.carOf(L, id).name;
+  const L = App.state(), first = C.firstDay(L), name = (id) => C.carOf(L, id).name;
   let told = false; // the kind was picked by hand, so the note no longer changes it
-  const n = moneyBox(0, { oninput: () => ask.look() }), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Esso, Mr. Lube, the garage', oninput: () => { const k = C.carKind(note.value); if (k && !known && !told) { more.pick(k); show(); } ask.look(); } }), date = h('input', { type: 'date', value: App.today, max: App.today, min: known ? null : first, onchange: () => show() });
+  const n = moneyBox(0, { oninput: () => ask.look() }), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Esso, Mr. Lube, the garage', oninput: () => { const k = C.carKind(note.value); if (k && !known && !told) { more.pick(k); show(); } ask.look(); } }), on = dayBox(App.today, { any: known, onchange: () => show() }), date = on.input;
   const more = carFields({ car: kind }, known), nField = field(known ? 'What it cost' : 'How much', n, known && 'Leave it empty if it cost nothing, or if you wrote it down already.'), noteField = field('Where, or what', note);
   const from = choices([['month', 'From this month'], ['savings', 'From savings']], 'month', null, 'Where the money comes from');
   const show = () => { nField.hidden = noteField.hidden = !!known && date.value < first; from.hidden = date.value !== App.today || !more.kinds.value || C.carOf(L, more.kinds.value).group !== 'service'; };
   const ask = countedAsk({}, () => ({ note: note.value, amount: nField.hidden ? null : C.parseAmount(n.input.value), date: date.value || App.today, car: more.kinds.value }), closeCard);
   more.kinds.addEventListener('click', () => { told = true; show(); ask.look(); }); show();
   return form(() => {
-    const a = nField.hidden ? 0 : n.read(!!known), ok = date.value && date.value <= App.today && (known || date.value >= first), x = more.read(date.value || App.today, a || 0);
-    date.classList.toggle('bad', !ok);
+    const a = nField.hidden ? 0 : n.read(!!known), ok = on.read(), x = more.read(date.value || App.today, a || 0);
     if (a === null || !ok || !x) return;
     if (!ask.look()) { ask.show(); return; }
     closeCard();
     const line = { amount: a, note: note.value.trim() || name(x.car), cat: 'car', ...x }, saved = from.value === 'savings' && !from.hidden;
     change((X) => { if (!a) C.serviceDone(X, x.car, { date: date.value, km: x.km }); else if (saved) C.fromSavings(X, line, App.today); else X.entries.push({ id: C.uid(), date: date.value, ...line }); }, a ? `${name(x.car)}: ${cashText(a)}${saved ? ' from savings' : ''}.` : `${name(x.car)} written in the service book.`);
-  }, nField, more, h('div', { class: 'grid2' }, field('When', date), noteField), ask, from, h('button', { class: 'go' }, 'Write it down'));
+  }, nField, more, h('div', { class: 'grid2' }, on, noteField), ask, from, h('button', { class: 'go' }, 'Write it down'));
 }
 const carCard = (kind) => openCard('A car cost', [carForm(kind || 'gas'), C.carMonth(App.state(), App.today.slice(0, 7)).groups.loan > 0 && h('p', { class: 'sub small' }, 'The payments on the loan are in already.')]);
 
