@@ -1072,10 +1072,15 @@
   // one-time cost comes back.
   function carAsk(L) {
     if (L.bills.some(covers)) return null;
-    const bill = hasCar(L) && L.bills.find(mayCover);
-    if (bill) return { by: 'bill', bill };
-    const line = L.yearly.some((y) => covers(y) || mayCover(y)) ? null : coverLines(L).sort(byDate).at(-1);
-    return line ? { by: 'line', line } : null;
+    const bill = hasCar(L) && L.bills.find(mayCover), line = coverLines(L).sort(byDate).at(-1);
+    if (bill) return { by: 'bill', bill, ...(line ? { line } : {}) };
+    return line && !L.yearly.some((y) => covers(y) || mayCover(y)) ? { by: 'line', line } : null;
+  }
+  // The line and the bill are the same insurance. The bill counts this month by itself, so a line of this month goes.
+  function sameCover(L, id, line, today) {
+    forCar(L, id, true);
+    justOnce(L);
+    if (L.entries.find((e) => e.id === line).date.slice(0, 7) === periodOf(today).key) removeEntry(L, line);
   }
   const justOnce = (L) => { for (const e of coverLines(L)) e.once = true; };
   function forCar(L, id, yes) {
@@ -1722,7 +1727,7 @@
     changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, moveOver, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
     owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
-    readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
+    readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, sameCover, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
   };
 });

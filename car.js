@@ -24,7 +24,9 @@ function yearlyInsurance(line, write) {
 // The insurance that was written as a one-time cost, or a bill that may be for the car. `bills`: only what belongs there.
 function carAskPart(L, bills) {
   const x = C.carAsk(L), b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text), box = (text, ...buttons) => h('div', { class: 'inset stack', style: 'margin:14px 0' }, h('p', null, text), h('div', { class: 'line' }, buttons));
-  if (!x || (bills && x.by === 'bill')) return null;
+  if (!x || (bills && x.by === 'bill' && !x.line)) return null;
+  if (x.by === 'bill' && x.line) return box([h('span', { class: 'hand' }, C.carBillName(L, 'insurance', x.line.note)), ', ', cash(x.line.amount), ` on ${shortDay(x.line.date)}, is written as a one-time cost. You also have a bill called `, h('span', { class: 'hand' }, x.bill.name), ', ', cash(x.bill.amount), ' a month. Is it the same one?'],
+    b('go', 'Yes, the same', () => change((X) => C.sameCover(X, x.bill.id, x.line.id, App.today), `${x.bill.name} is for the car, and counts once.`)), b('alt', 'No, another one', () => change((X) => C.forCar(X, x.bill.id, false))));
   if (x.by === 'bill') return box(['Is your bill ', h('span', { class: 'hand' }, x.bill.name), ', ', cash(x.bill.amount), ' a month, for the car? Then it shows here too.'], b('go', 'Yes', () => change((X) => C.forCar(X, x.bill.id, true), `${x.bill.name} shows under Car now.`)), b('alt', 'No', () => change((X) => C.forCar(X, x.bill.id, false))));
   const e = x.line, name = C.carBillName(L, 'insurance', e.note);
   return box([h('span', { class: 'hand' }, name), ', ', cash(e.amount), ` on ${shortDay(e.date)}, is written as a one-time cost. Do you pay it every month?`], b('go', 'Yes, make it a bill', () => billCard(null, { name, amount: e.amount, day: Number(e.date.slice(8)), car: 'insurance', line: e })),
