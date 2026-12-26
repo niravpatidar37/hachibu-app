@@ -12,13 +12,16 @@ App.pages.today = () => {
 // ---------- debt, credit, the car and friends, one line each ----------
 function glancePart(L) {
   const v = C.debtsView(L, App.today), s_ = C.creditView(L, App.today), now = C.carView(L, App.today).now, item = C.serviceBook(L, App.today)[0];
-  const line = (name, text, right, anchor) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => go('ledger', anchor) }, h('span', null, h('b', null, name), h('span', { class: 'sub small', style: 'display:block' }, text)), right));
+  const tap = (name, text, right, f) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, name), h('span', { class: 'sub small', style: 'display:block' }, text)), right)), line = (name, text, right, anchor) => tap(name, text, right, () => go('ledger', anchor));
   const start = (text) => h('span', { class: 'sub' }, text), open = C.openFriends(L), of = (way) => C.sum(open.filter((x) => x.way === way), (x) => x.left);
+  const b = C.bankNow(L, App.today), x = b && C.bankAhead(L, App.today);
   return partAt('glance', 'At a glance', h('ul', { class: 'rows' },
+    !b ? tap('Bank account', 'type it once, then it goes along', start('add it'), () => bankCard()) : b.now === null ? line('Bank account', 'the last balance is too old', start('type it'), 'bank')
+      : line('Bank account', x && x.out ? h('span', { class: 'mark' }, x.out === App.today ? 'short today' : `runs short around ${shortDay(x.out)}`) : x && x.events.some((e) => e.kind === 'pay' && e.date === App.today) ? 'your pay joins once you stamp it' : x ? `lowest point ${x.low.date === App.today ? 'today' : `around ${shortDay(x.low.date)}: ${cashText(round(x.low.amount))}`}` : `typed on ${shortDay(b.on)}`, cash(round(b.now)), 'bank'),
     v.list.length ? line('Debt', v.end ? `gone by ${monthName(v.end.slice(0, 7))}` : v.rest ? `gone by ${monthName(v.rest.slice(0, 7))}, except ${v.stuck.map(called).join(' and ')}` : 'no last day yet', cash(round(v.total)), 'debts') : line('Debt', L.debts.some((d) => d.done) ? 'all of it is paid' : 'a car loan counts itself down here', start(L.debts.length ? 'none' : 'add it'), 'debts'),
     s_.score ? line('Credit score', s_.now ? `next: ${PLAN[s_.now.id][0].toLowerCase()}${PLAN[s_.now.id].slice(1)}` : s_.score.band.toLowerCase(), h('span', { class: 'amt' }, s_.score.last), 'credit') : line('Credit score', 'what lifts it, soonest first', start('write it'), 'credit'),
     line('Car', item && item.state !== 'unknown' && item.state !== 'ok' ? `${item.name.toLowerCase()}: ${item.state === 'due' ? 'due now' : 'soon'}` : 'gas, oil, brakes, this month', now && now.total ? cash(round(now.total)) : start('start'), 'car'),
-    open.length > 0 && h('li', null, h('button', { type: 'button', class: 'row', onclick: friendsCard }, h('span', null, h('b', null, 'Friends'), h('span', { class: 'sub small', style: 'display:block' }, of('back') ? (of('out') ? `owe you, and you owe ${cashText(of('out'))}` : 'owe you') : 'you owe')), cash(of('back') || of('out'))))),
+    open.length > 0 && tap('Friends', of('back') ? (of('out') ? `owe you, and you owe ${cashText(of('out'))}` : 'owe you') : 'you owe', cash(of('back') || of('out')), friendsCard)),
     h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'));
 }
 
@@ -211,6 +214,7 @@ function editEntry(e) {
   const L = App.state(), x = L.friends.find((y) => y.ref === e.id), remove = h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((X) => C.removeEntry(X, e.id), 'Line removed.'); } }, 'Remove this line');
   if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), L.debts.some((d) => d.id === e.debt) ? '. Removing it puts it back on the loan.' : '.'), remove]);
   if (e.src) return openCard(e.note || 'A line', [h('p', null, cash(e.amount), e.src === 'savings' ? ' paid from savings ' : ' paid from its jar ', day(e.date), '. Removing it puts the money back.'), remove]);
+  if (L.savings.some((y) => y.ref === e.id)) return openCard(e.note, [h('p', null, cash(e.amount), ' moved to savings ', day(e.date), '. Removing it puts it back in the month.'), remove]);
   const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount', oninput: () => { split.look(); amountField.lastChild.textContent = ''; } }), amountField = field(x ? 'Your own part' : 'Amount', amount, ' ');
   const note = h('input', { type: 'text', value: e.note, maxlength: 80 }), on = dayBox(e.date, { onchange: () => more.at(on.input.value || e.date) });
   const more = carFields({ ...e, car: e.car || C.carKind(e.note) || 'other' }), cat = h('select', { onchange: () => { more.hidden = cat.value !== 'car'; } }, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));

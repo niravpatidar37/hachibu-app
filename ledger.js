@@ -16,7 +16,7 @@ function monthPage(L) {
     h('div', { class: 'lead line', style: 'justify-content:space-between' }, h('h1', null, monthName(key)),
       h('div', { class: 'line' }, key > first && h('button', { type: 'button', class: 'alt', onclick: turn(-1) }, 'Earlier'), key < now && h('button', { type: 'button', class: 'alt', onclick: turn(1) }, 'Later'))),
     !L.months[key] ? [h('section', { class: 'part' }, h('p', null, v.entries.length ? `${before ? 'This was before your ledger began' : 'The ledger stayed closed this month'}, so there is no plan to compare with. These are the lines you wrote for it.` : 'Nothing was written this month.')), v.entries.length > 0 && [wherePart(L, v), linesByDay(L, v)]] : h('div', { class: 'two' },
-      h('div', null, answersPart(L, v), wherePart(L, v), linesByDay(L, v)),
+      h('div', null, answersPart(L, v), key === now && bankPart(L), wherePart(L, v), linesByDay(L, v)),
       h('div', null, stepPart(L, v), key === now && billsPart(L), key === now && yearlyPart(L)))];
 }
 
@@ -89,15 +89,15 @@ function billCard(b, typed = {}) {
   const from = choices([[now, 'This month'], [next, `From ${inMonth(next)}`]], b && !b.amount ? later.from : now, null, 'Since when'), since = h('div', { class: 'field' }, h('span', null, fresh ? 'When it is paid first' : 'The new amount starts'), from);
   const same = () => !fresh && C.parseAmount(n.input.value) === b.amount, show = () => { since.hidden = same(); };
   const kinds = choices([['bill', 'A bill'], ['sub', 'A subscription I use'], ['idle', 'A subscription I don’t use']], kind, (x) => { kind = x; end.textContent = kind === 'bill' ? 'It has ended' : 'I cancelled it'; }, 'Kind of bill');
-  const end = h('button', { type: 'button', class: 'alt', onclick: () => endCard(b) }, kind === 'bill' ? 'It has ended' : 'I cancelled it');
+  const end = h('button', { type: 'button', class: 'alt', onclick: () => endCard(b) }, kind === 'bill' ? 'It has ended' : 'I cancelled it'), out = dayPick(b && b.day);
   show();
   openCard(b ? b.name : 'Add a bill', [later && !fresh && h('p', null, `From ${inMonth(later.from)} it is `, cash(later.amount), '. ', h('button', { type: 'button', class: 'quiet', onclick: () => { closeCard(); change((L) => C.changeBill(L, b.id, { amount: b.amount, from: now }, App.today), `${b.name} stays at ${cashText(b.amount)}.`); } }, 'Leave it as it is')), form(() => {
     const a = n.read(), start = from.value;
     if (a === null) return;
     closeCard();
-    const text = { name: name.value.trim() || 'Bill', kind: kind === 'bill' ? 'bill' : 'sub', used: kind !== 'idle' };
+    const text = { name: name.value.trim() || 'Bill', kind: kind === 'bill' ? 'bill' : 'sub', used: kind !== 'idle', day: Number(out.value) || null };
     change((L) => C.changeBill(L, b && b.id, same() ? text : { ...text, amount: a, from: start }, App.today), start > now && !same() ? `${text.name}: ${cashText(a)} from ${inMonth(start)}.` : b ? 'Bill changed.' : 'Bill added.');
-  }, field('Name', name), field('Amount a month', n, kind === 'bill' && 'Hydro and heating climb in winter. Put in what you expect this month.'), since, kinds,
+  }, field('Name', name), field('Amount a month', n, kind === 'bill' && 'Hydro and heating climb in winter. Put in what you expect this month.'), since, kinds, field('The day it goes out', out, 'So the balance in the bank knows when.'),
     h('div', { class: 'line' }, h('button', { class: 'go' }, 'Save'), b && end, b && h('button', { type: 'button', class: 'quiet', onclick: () => { closeCard(); change((L) => { L.bills = L.bills.filter((x) => x.id !== b.id); }, `${b.name} removed.`); } }, 'Remove it')))]);
 }
 // Cancelling is done with the company. Here it only has to be known which month pays for it last.

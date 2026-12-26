@@ -6,7 +6,7 @@ function otherCard() {
   const L = App.state();
   const item = cardRow;
   openCard('What happened?', h('ul', { class: 'rows' },
-    item('Money came in', 'Tax refund, benefit, bonus, gift, side work', moneyInCard),
+    item('Money came in', 'Tax refund, benefit, bonus, gift, side work', () => moneyInCard()),
     item('I shared a bill with friends', 'Who paid, your part, and who still owes whom', friendsCard),
     item('I got money back', 'A return, a refund', returnCard),
     item('I cancelled a subscription', 'Or a bill changed or ended', () => { closeCard(); go('ledger', 'bills'); }),
@@ -21,7 +21,7 @@ function otherCard() {
 // Every part of the app and where it lives, so nothing has to be searched for.
 const WHERE = [
   ['Every day', [['What is left for today', () => go('today')], ['Write down what you spent, today or earlier', () => go('today', 'write')], ['Shared with friends', friendsCard], ['The next thing to do', () => go('today', 'next')], ['Money in, a refund, an emergency, lost income', otherCard], ['The month as a stamp card', () => go('today', 'stamps')], ['The seven habits', () => go('today', 'habits')]]],
-  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
+  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['In the bank, and if it lasts', () => go('ledger', 'bank')], ['Type my bank balance', () => bankCard()], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
   ['Debt', [['What you owe', () => go('ledger', 'debts')], ['What each payment does', () => go('ledger', 'each')], ['Change or remove a debt', () => go('ledger', 'each')], ['Every payment to the last one', () => go('ledger', 'years')], ['Four Japanese ways to be done sooner', () => go('ledger', 'sooner')], ['Before you send extra', () => go('ledger', 'rules')]]],
   ['Credit score', [['Where it stands', () => go('ledger', 'credit')], ['The plan to lift it', () => go('ledger', 'plan')], ['Your cards', () => go('ledger', 'cards')], ['What else can help', () => go('ledger', 'also')]]],
   ['Car', [['Gas, oil, brakes: each on its own', () => go('ledger', 'car')], ['What it needs next', () => go('ledger', 'service')], ['How much gas it uses', () => go('ledger', 'fuel')], ['Write a car cost', () => carCard()]]],
@@ -34,9 +34,9 @@ function whereCard() {
 }
 
 const KINDS = [['tax', 'Tax refund', 1], ['benefit', 'Benefit', 0.2], ['bonus', 'Bonus', 1], ['gift', 'Gift', 1], ['side', 'Side work', 1], ['other', 'Something else', 0.2]];
-function moneyInCard() {
-  let kind = 'tax';
-  const n = moneyBox(0), aside = moneyBox(0), hint = h('small');
+function moneyInCard(gap) { // `gap`: money the bank showed already, `n` of it `on` a day
+  let kind = gap ? 'other' : 'tax';
+  const n = moneyBox(gap ? gap.n : 0), aside = moneyBox(0), hint = h('small');
   const say = { tax: 'You already live without it, so all of it can go to savings.', benefit: 'The Groceries and Essentials Benefit, child benefit, Trillium. Use most of it for what it is meant for.', bonus: 'Your life already runs on your pay. A bonus can go straight past it.', gift: 'Keep a little to enjoy if you like.', side: 'No tax is taken off side work. Keep about a quarter of it untouched for April.', other: 'Set a share aside before the rest gets spent.' };
   const fill = () => { const v = C.parseAmount(n.input.value); if (v) aside.input.value = C.money(round(v * KINDS.find((k) => k[0] === kind)[2])).digits; hint.textContent = say[kind]; };
   n.input.addEventListener('input', fill); fill();
@@ -45,7 +45,7 @@ function moneyInCard() {
     const a = n.read(), b = aside.read(true);
     if (a === null || b === null || b > a) { aside.input.classList.toggle('bad', b > a); return; }
     closeCard();
-    change((L) => C.moneyIn(L, { kind, amount: a, aside: b }, App.today), b === a ? `${cashText(b)} set aside.` : `${cashText(b)} set aside, ${cashText(a - b)} added to this month.`);
+    change((L) => { const id = C.moneyIn(L, { kind, amount: a, aside: b }, gap ? gap.on : App.today); if (gap) C.inBalance(L, id); }, b === a ? `${cashText(b)} set aside.` : `${cashText(b)} set aside, ${cashText(a - b)} added to this month.`);
     const on = b > 0 && C.sendOn(App.state(), b, App.today);
     if (on) extraCard(on.debt, on.amount, 'savings', `It is in your savings now. At ${on.debt.rate}% interest, it does more on ${called(on.debt)}.`);
   }, choices(KINDS, kind, (v) => { kind = v; fill(); }, 'What it was'), field('How much', n), asideField, h('button', { class: 'go' }, 'Write it down')));

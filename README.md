@@ -12,7 +12,7 @@ A money ledger you write yourself, built around seven Japanese habits and the wa
 |---|---|---|
 | ![Where the score stands and what lifts it](pictures/credit.png) | ![What the car costs, kind by kind](pictures/car.png) | ![A first home, worked out](pictures/goals.png) |
 
-One number says what is left for today. Every expense is typed by hand, because that is what makes it feel like money. A loan counts itself down, and its daruma gets the second eye with the last payment. Gas, oil changes and brakes have their own page, and so does what lifts a credit score. A dinner shared with friends counts only with your own part.
+One number says what is left for today. Every expense is typed by hand, because that is what makes it feel like money. A loan counts itself down, and its daruma gets the second eye with the last payment. Gas, oil changes and brakes have their own page, and so does what lifts a credit score. A dinner shared with friends counts only with your own part. Copy the bank balance once, and it goes along and says if it lasts until the next payday.
 
 The person and the amounts in the pictures are made up.
 
