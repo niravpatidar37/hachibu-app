@@ -127,16 +127,15 @@ const form = (submit, ...kids) => h('form', { novalidate: true, onsubmit: (e) =>
 const tickLine = (input, text) => h('label', { class: 'tick' }, input, text);
 // A big row to tap: what happened, and in small what it does.
 const cardRow = (title, text, f, right) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, title), h('br'), h('span', { class: 'sub small' }, text)), right));
-// The day something happened: today or earlier, back to the first of the month the ledger began in.
-// `any` also takes days before that. `label` is left out where the place says enough.
-function dayBox(value, { label = 'When', any, onchange } = {}) {
-  const first = any ? null : C.firstDay(App.state()), said = h('small', { class: 'oops', role: 'alert' });
-  const input = h('input', { type: 'date', value, min: first, max: App.today, 'aria-label': label ? null : 'When', onchange: () => { said.textContent = ''; input.classList.remove('bad'); if (onchange) onchange(); } });
+// The day something happened: today, or any day before it. `label` is left out where the place says enough.
+function dayBox(value, { label = 'When', onchange } = {}) {
+  const said = h('small', { class: 'oops', role: 'alert' });
+  const input = h('input', { type: 'date', value, max: App.today, 'aria-label': label ? null : 'When', onchange: () => { said.textContent = ''; input.classList.remove('bad'); if (onchange) onchange(); } });
   const el = h('label', { class: 'field' }, label && h('span', null, label), input, said);
   el.input = input;
   el.read = () => {
     const d = input.value;
-    said.textContent = !d ? 'Pick a day.' : d > App.today ? 'That day is still to come. Pick today or an earlier one.' : first && d < first ? `Your ledger begins with ${monthName(first.slice(0, 7))}. Pick a day from ${shortDay(first)} on.` : '';
+    said.textContent = !d ? 'Pick a day.' : d > App.today ? 'That day is still to come. Pick today or an earlier one.' : d < '2000' ? 'Check the year.' : '';
     input.classList.toggle('bad', !!said.textContent);
     return said.textContent ? null : d;
   };

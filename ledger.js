@@ -10,12 +10,12 @@ function monthPage(L) {
   const now = App.today.slice(0, 7);
   const key = App.ledgerKey && App.ledgerKey <= now ? App.ledgerKey : now;
   const v = C.monthView(L, key, App.today);
-  const first = L.started.slice(0, 7);
+  const first = C.firstMonth(L), before = key < L.started.slice(0, 7);
   const turn = (n) => () => { App.ledgerKey = C.shiftPeriod(key, n).key; draw(); };
   return [
     h('div', { class: 'lead line', style: 'justify-content:space-between' }, h('h1', null, monthName(key)),
       h('div', { class: 'line' }, key > first && h('button', { type: 'button', class: 'alt', onclick: turn(-1) }, 'Earlier'), key < now && h('button', { type: 'button', class: 'alt', onclick: turn(1) }, 'Later'))),
-    !L.months[key] ? [h('section', { class: 'part' }, h('p', null, v.entries.length ? 'The ledger stayed closed this month, so there is no plan to compare with. These are the lines you wrote for it.' : 'Nothing was written this month.')), v.entries.length > 0 && [wherePart(L, v), linesByDay(L, v)]] : h('div', { class: 'two' },
+    !L.months[key] ? [h('section', { class: 'part' }, h('p', null, v.entries.length ? `${before ? 'This was before your ledger began' : 'The ledger stayed closed this month'}, so there is no plan to compare with. These are the lines you wrote for it.` : 'Nothing was written this month.')), v.entries.length > 0 && [wherePart(L, v), linesByDay(L, v)]] : h('div', { class: 'two' },
       h('div', null, answersPart(L, v), wherePart(L, v), linesByDay(L, v)),
       h('div', null, stepPart(L, v), key === now && billsPart(L), key === now && yearlyPart(L)))];
 }

@@ -125,8 +125,8 @@
     };
   }
 
-  // Lines can be written from the first of the month the ledger began in, so receipts from before fit too.
-  const firstDay = (L) => periodOf(L.started).start;
+  // The first month there is something to see in: the one the ledger began in, or that of an older line.
+  const firstMonth = (L) => L.entries.reduce((d, e) => (e.date < d ? e.date : d), L.started).slice(0, 7);
   // What a month pays: the bills there are, and the ones that have ended but still went out in it.
   const billsOf = (L, key) => [...L.bills.filter((b) => b.amount > 0), ...L.ended.filter((b) => b.last >= key)];
 
@@ -233,10 +233,10 @@
     ['delivery', 'uber eats|ubereats|doordash|door dash|skipthedishes|skip the dishes|skip dishes|instacart meal|fantuan|takeout|takeaway|ordered in'],
     ['transport', 'metro pass|metro ticket|bus pass|go train|go bus'],
     ['car', 'gas station|costco gas|car insurance|auto insurance|car wash|carwash|car battery|car repair|car service|car maintenance|car charging|ev charging|charging station|supercharger|driver.?s licen[cs]e'],
-    ['home', 'phone bill|cell bill|water bill|gas bill|enbridge|enbridge gas|natural gas|atco|atco gas|fortis|fortisbc|rent|hydro|electricity|internet|wifi|rogers|bell|telus|fido|koodo|freedom mobile|public mobile|insurance|laundry|cleaning|detergent'],
+    ['home', 'phone bill|cell bill|water bill|gas bills?|enbridge|enbridge gas|natural gas|atco|atco gas|fortis|fortisbc|rent|hydro|electricity|internet|wifi|rogers|bell|telus|fido|koodo|freedom mobile|public mobile|insurance|laundry|cleaning|detergent'],
     ['groceries', 'grocery|groceries|no frills|nofrills|freshco|food basics|loblaws|superstore|sobeys|metro|costco|walmart|farm boy|longos|instacart|save on foods|safeway|maxi|provigo|iga|t&t|indian store|vegetables|veggies|fruit|fruits|milk|bread|eggs|rice|atta|dal|paneer'],
     ['transport', 'uber|lyft|taxi|cab|presto|ttc|stm|opus|translink|compass card|oc transpo|via rail|bus|train'],
-    ['car', 'petro canada|petro-canada|petrocan|esso|shell|ultramar|gas|fuel|diesel|parking|407|toll|tolls|oil change|mr lube|jiffy lube|brake|brakes|rotors|tire|tires|alignment|mechanic|tow|towing|muffler|transmission|windshield|tune.?up|detailing|licence plate|license plate|icbc|saaq|caa|car'],
+    ['car', 'petro canada|petro-canada|petrocan|esso|shell|ultramar|mobil|chevron|sunoco|gas|gasoline|petrol|fuel|fill[ -]?up|diesel|parking|407|toll|tolls|oil change|mr lube|jiffy lube|brake|brakes|rotors|tire|tires|alignment|mechanic|tow|towing|muffler|transmission|windshield|tune.?up|detailing|licence plate|license plate|icbc|saaq|caa|car'],
     ['health', 'shoppers drug mart|shoppers|rexall|pharmacy|prescription|medicine|doctor|dentist|physio|clinic|massage|gym|goodlife|fit4less|glasses'],
     ['learning', 'book|books|course|udemy|coursera|tuition|exam|kindle|workshop|class|indigo'],
     ['unexpected', 'wedding|repair|repairs|fix|fine|ticket|plumber|emergency|vet'],
@@ -247,12 +247,17 @@
   ].map(([cat, words]) => [cat, wholeWords(words)]);
   const plain = (s) => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ').trim();
 
+  // A gas bill heats the home, unless the ledger knows a car and no such bill: then it is for the tank.
+  const GAS_BILL = wholeWords('gas bills?'), HEATS = wholeWords('gas|enbridge|atco|fortis|fortisbc|heating');
+  const onlyTheCar = (L) => (L.debts.some(isCar) || L.bills.some(isCar) || L.entries.some((e) => e.cat === 'car')) && !L.bills.some((b) => HEATS.test(plain(b.name)));
+
   function guessCat(note, L) {
     const n = plain(note);
     if (!n) return null;
     const last = L.entries.findLast((e) => !e.debt && plain(e.note) === n && !beforeCar(e));
     if (last) return last.cat;
     if (n.includes('canadian tire')) return carKind(n) ? 'car' : 'shopping'; // they sell everything
+    if (GAS_BILL.test(n) && onlyTheCar(L)) return 'car';
     const hit = WORDS.find(([, re]) => re.test(n));
     return hit ? hit[0] : null;
   }
@@ -948,10 +953,10 @@
   const CAR_WORDS = [
     ['oil', 'oil change|engine oil|motor oil|mr lube|jiffy lube'], ['brakes', 'brake|brakes|rotor|rotors'], ['wash', 'car wash|carwash|detailing'],
     ['insurance', 'car insurance|auto insurance|icbc'], ['plates', 'licence plate|license plate|licence plates|driver.?s licen[cs]e|saaq'], ['other', 'car charging|ev charging|charging station|supercharger|caa'], ['parking', 'parking|parkade'], ['tolls', '407|toll|tolls'],
-    ['gas', 'gas|fuel|diesel|petro canada|petro-canada|petrocan|esso|shell|ultramar'], ['tires', 'tire|tires|alignment'], ['repair', 'mechanic|car repair|car battery|car service|car maintenance|tune.?up|tow|towing|muffler|transmission|windshield'],
+    ['gas', 'gas|gasoline|petrol|fuel|fill[ -]?up|diesel|petro canada|petro-canada|petrocan|esso|shell|ultramar|mobil|chevron|sunoco'], ['tires', 'tire|tires|alignment'], ['repair', 'mechanic|car repair|car battery|car service|car maintenance|tune.?up|tow|towing|muffler|transmission|windshield'],
   ].map(([kind, words]) => [kind, wholeWords(words)]);
   function carKind(note) {
-    const n = plain(note).replace(/canadian tire|gas bill|enbridge( gas)?|natural gas|atco( gas)?|fortis(bc)?( gas)?/g, ''); // a shop, and heating
+    const n = plain(note).replace(/canadian tire|enbridge( gas)?|natural gas|atco( gas)?|fortis(bc)?( gas)?/g, ''); // a shop, and heating
     const hit = CAR_WORDS.find(([, re]) => re.test(n));
     return hit ? hit[0] : null;
   }
@@ -980,11 +985,14 @@
       lines: months.flatMap((m) => m.entries).filter((e) => carOf(L, e.car).id === id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
     })).sort((a, b) => b.total - a.total);
   }
-  // The car over time. A usual month is the average of the full ones: not the short first page, and
-  // not the month that is still running. `share` is its part of your take-home pay, in percent.
+  // The car over time: this month and up to twelve before it. Before the ledger began they count from the
+  // first line about the car, so a month without any shows as a gap. A usual month is the average of the
+  // full ones: not the short first page, not the month that is still running, and none from before the
+  // ledger, which only have what was typed. `share` is its part of your take-home pay, in percent.
   function carView(L, today) {
-    const now = periodOf(today).key, months = Object.keys(L.months).filter((k) => k <= now).sort().slice(-13).map((k) => carMonth(L, k));
-    const full = months.filter((m) => m.key < now && L.months[m.key].from === shiftPeriod(m.key, 0).start), pay = L.settings.pay.amount * PER_YEAR[L.settings.pay.every] / 12;
+    const now = periodOf(today).key, began = L.started.slice(0, 7), written = L.entries.filter((e) => e.cat === 'car').map((e) => e.date.slice(0, 7)).sort();
+    const months = Array.from({ length: 13 }, (_, i) => shiftPeriod(now, i - 12).key).filter((k) => k === now || (k < began ? k >= written[0] : L.months[k] || written.includes(k))).map((k) => carMonth(L, k));
+    const full = months.filter((m) => m.key < now && L.months[m.key] && L.months[m.key].from === shiftPeriod(m.key, 0).start), pay = L.settings.pay.amount * PER_YEAR[L.settings.pay.every] / 12;
     const usual = full.length ? Math.round(full.reduce((t, m) => t + cents(m.total), 0) / full.length) / 100 : null;
     const o = odometer(L, today), perKm = usual && o && o.perDay ? Math.round(usual / (o.perDay * 365.25 / 12) * 100) / 100 : null;
     return { now: months.at(-1), months, usual, share: usual !== null && pay ? Math.round(usual / pay * 100) : null, perKm };
@@ -1008,11 +1016,16 @@
     return { km: last.km, date: last.date, perDay, now: Math.round(last.km + (perDay || 0) * daysBetween(last.date, today)) };
   }
   const noteKm = (L, km, today) => { L.car.readings.push({ id: uid(), date: today, km }); };
-  // Between the readings before and after it, and no more than 1,500 km a day: anything else is a slip of the finger.
-  function kmFits(L, date, km, but) {
+  // Between the readings before and after it, and no more than 1,500 km a day: anything else is a slip of
+  // the finger. Null when it fits, or what is wrong and the reading that is in the way.
+  function kmClash(L, date, km, but) {
     const all = readings(L).filter((x) => x.id !== but || !but), before = all.filter((x) => x.date < date).at(-1), after = all.find((x) => x.date > date);
-    return km > 0 && km < 2e6 && (!before || (km >= before.km && km - before.km <= 1500 * daysBetween(before.date, date))) && (!after || km <= after.km);
+    if (!(km > 0 && km < 2e6)) return { why: 'number' };
+    if (before && km < before.km) return { why: 'lower', at: before };
+    if (after && km > after.km) return { why: 'higher', at: after };
+    return before && km - before.km > 1500 * daysBetween(before.date, date) ? { why: 'far', at: before } : null;
   }
+  const kmFits = (L, date, km, but) => !kmClash(L, date, km, but);
 
   // Usual intervals: CAA (oil, brakes once a year), garages (brakes every 20,000 km), Transport Canada (tires, and the monthly look). The owner's
   // manual wins, so each one can be changed; null leaves it out. Read in December 2026.
@@ -1069,17 +1082,21 @@
   const A_LOAN = wholeWords('(?:car|auto|vehicle|truck) (?:payments?|financ(?:e|ing))|loan'), A_CARD = wholeWords('(?:credit )?card (?:payment|bill)|(?:pay|paid|paying) (?:off )?(?:the |my )?(?:credit )?card|line of credit'), A_LEASE = wholeWords('lease');
   const SENT = wholeWords('e-?transfer(?:red)?|interac|sent');
   const bare = (s) => plain(s).split(/[^a-z0-9]+/).filter((w) => w && !FILLER.includes(w)), holds = (all, some) => some.length > 0 && some.every((w) => all.includes(w));
-  const counted = (L, note, paid, today, car) => claims(L, note, paid, today) || (car && car !== 'gas' ? claims(L, carOf(L, car).name, paid, today) : null); // a bill called gas heats the home
-  function claims(L, note, paid, today) {
-    const n = plain(note), words = bare(note), loan = A_LOAN.test(n), found = (by, x) => ({ by, id: x.id, name: x.name });
+  // The page of the line's own month decides: without one, nothing counted by itself then. And what was paid
+  // on a card or a debt 'before' its balance was written down is in that balance already.
+  const counted = (L, note, paid, date, car) => claims(L, note, paid, date) || (car && car !== 'gas' ? claims(L, carOf(L, car).name, paid, date) : null); // a bill called gas heats the home
+  function claims(L, note, paid, date) {
+    const n = plain(note), words = bare(note), loan = A_LOAN.test(n), key = date.slice(0, 7), page = L.months[key], last = !Object.keys(L.months).some((k) => k > key);
     if (!words.length) return null;
-    const open = L.debts.filter((d) => d.limit || owed(d, today) > 0), kind = (d) => (d.pay && owed(d, today) > 0 ? 'loan' : d.limit ? 'card' : 'debt');
+    const friend = openFriends(L).find((x) => x.way === 'out' && x.date <= date && x.left === paid && (SENT.test(n) || holds(words, bare(x.who)))), back = friend ? { by: 'friend', id: friend.id, name: friend.who } : null;
+    if (!page) return back;
+    const found = (by, x) => (by === 'loan' && !last && !page.bills.some((b) => b.id === 'd:' + x.id) ? null : { by: (by === 'card' || by === 'debt') && date < (x.seen || x.on) ? 'before' : by, id: x.id, name: x.name });
+    const open = L.debts.filter((d) => d.limit || owed(d, date) > 0), kind = (d) => (d.pay && owed(d, date) > 0 ? 'loan' : d.limit ? 'card' : 'debt');
     const named = open.find((d) => holds(words, bare(d.name)) && (PAID.test(n) || holds(bare(d.name), words)));
     if (named) return found(kind(named), named);
-    const friend = openFriends(L).find((x) => x.way === 'out' && x.left === paid && (SENT.test(n) || holds(words, bare(x.who))));
-    if (friend) return { by: 'friend', id: friend.id, name: friend.who };
+    if (back) return back;
     const fits = (x) => { const own = bare(x.name), a = holds(words, own), b = holds(own, words); return !!paid && (a || b) && paid <= x.amount * 1.35 && ((a && b) || paid >= x.amount * 0.65); };
-    const bill = billsOf(L, periodOf(today).key).find((b) => A_LOAN.test(plain(b.name)) === loan && fits(b));
+    const bill = (last ? billsOf(L, key) : page.bills.filter((b) => b.kind !== 'loan' && b.kind !== 'yearly')).find((b) => A_LOAN.test(plain(b.name)) === loan && fits(b));
     if (bill) return found('bill', bill);
     const ours = CAR_NAME.test(n), other = words.some((w) => w !== 'loan' && !/^financ/.test(w));
     if (loan && (ours || !other)) {
@@ -1321,13 +1338,13 @@
   return {
     r2, sum, money, parseAmount, PROVINCES, taxOf, withTax,
     iso, addDays, daysBetween, periodOf, shiftPeriod, usualCheques, paydaysIn, toMove,
-    CATS, catOf, uid, newLedger, firstDay, ensureMonth, monthView, echo, leaks, guessCat,
+    CATS, catOf, uid, newLedger, firstMonth, ensureMonth, monthView, echo, leaks, guessCat,
     stampPayday, duePaydays, nextPayday, addSaving, savings, niceStep, kaizenIdeas, chooseKaizen, kaizenStatus,
     wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
     changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
     owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
-    CAR, carKind, isCar, carKinds, carOf, carMonth, carTotals, carView, counted, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
+    CAR, carKind, isCar, carKinds, carOf, carMonth, carTotals, carView, counted, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
   };
 });

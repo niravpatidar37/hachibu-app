@@ -105,8 +105,8 @@ function writePart(L) {
   const d = App.draft || (App.draft = blankDraft());
   const oops = h('p', { class: 'oops', role: 'alert' });
   const boxes = digitBoxes(d.amount, (x) => { d.amount = x; oops.textContent = ''; ask.look(); split.look(); }, 'How much, in dollars'), split = splitFields(d, () => C.parseAmount(d.amount));
-  const heading = () => (d.date === App.today ? 'Write it down' : `Write it down for ${day(d.date)}`), title = h('span', null, heading());
-  const on = dayBox(d.date, { label: null, onchange: () => { if (!on.read()) return; d.date = on.input.value; title.textContent = heading(); nothing.hidden = !unwritten(); ask.look(); } });
+  const heading = () => (d.date === App.today ? 'Write it down' : `Write it down for ${d.date.slice(0, 4) === App.today.slice(0, 4) ? day(d.date) : fullDay(d.date)}`), title = h('span', null, heading());
+  const on = dayBox(d.date, { label: null, onchange: () => { if (!on.read()) return; d.date = on.input.value; title.textContent = heading(); nothing.hidden = !unwritten(); more.at(d.date); ask.look(); } });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kind of spending' });
   const more = carFields(d, false, (x) => { Object.assign(d, x); if ('car' in x) { d.carPicked = true; ask.look(); } oops.textContent = ''; });
   const ask = countedAsk(d, () => ({ note: d.note, amount: C.parseAmount(d.amount), date: d.date, car: d.cat === 'car' ? d.car : null }), () => { App.draft = blankDraft(); draw(); });
@@ -137,7 +137,8 @@ function writePart(L) {
     App.echo = cut ? { ...e, amount: cut.mine, cut: { ...cut, left: cut.way === 'back' ? C.r2(n - cut.mine) : n } } : e;
     App.refocus = window.matchMedia('(min-width: 821px)').matches;
     if (!App.refocus) document.activeElement?.blur(); // on a phone, put the keyboard away so the new number can be seen
-    change((X) => { if (cut) C.share(X, e, cut); else X.entries.push(e); }, e.date !== App.today && `Written for ${shortDay(e.date)}.`); // today shows in the number at the top, another day doesn't
+    if (e.cat === 'car') showSpan(e.date);
+    change((X) => { if (cut) C.share(X, e, cut); else X.entries.push(e); }, e.date !== App.today && `Written for ${fullDay(e.date)}.`); // today shows in the number at the top, another day doesn't
     if (cut && !cut.mine) toast(`${owes({ ...cut })} ${cashText(n)}. None of it is your spending.`);
   };
   const unwritten = () => d.date === App.today && !C.isWritten(L, App.today), nothing = h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today), hidden: !unwritten() }, 'I spent nothing today');
@@ -155,10 +156,11 @@ function writePart(L) {
 function countedAsk(line, read, clear) {
   const el = h('div', { class: 'inset stack', role: 'status' }), b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text);
   const say = (text, ...buttons) => [h('p', null, text), h('div', { class: 'line' }, buttons)];
-  const answer = (x, { note, amount }) => {
+  const answer = (x, { note, amount, date }) => {
     const L = App.state(), d = L.debts.find((y) => y.id === x.id), jar = L.yearly.find((y) => y.id === x.id), then = (f) => () => { clear(); f(); }, nothing = then(() => toast('Nothing to write, then.'));
-    const anyway = (text) => b('quiet', text, () => { line.asIs = note; el.look(); });
-    if (x.by === 'loan') return say(`The regular payments on ${called(d)} count by themselves, with your bills. Was this one of them?`, b('go', 'Yes, it’s counted', nothing), b('alt', 'No, something extra', then(() => extraCard(d, amount))), anyway('Something else'));
+    const anyway = (text) => b('quiet', text, () => { line.asIs = note; el.look(); }), since = d && (d.seen || d.on); // what was paid before that day is in the balance already
+    if (x.by === 'loan') return say(`The regular payments on ${called(d)} count by themselves, with your bills. Was this one of them?`, b('go', 'Yes, it’s counted', nothing), date >= since && b('alt', 'No, something extra', then(() => extraCard(d, amount))), anyway('Something else'));
+    if (x.by === 'before') return say(`Your balance for ${called(d)} is from ${fullDay(since)}, so what you paid before that is in it already.`, b('go', 'Nothing to write', nothing), anyway('Write it anyway'));
     if (x.by === 'card') return say('Paying a card isn’t new spending when you wrote down what you bought with it.', b('go', `I paid ${called(d)}`, then(() => extraCard(d, amount, 'written'))), anyway('Something else'));
     if (x.by === 'debt') return say(`You owe ${called(d)} ${cashText(C.owed(d, App.today))}. Does this come off it?`, b('go', 'Yes, take it off', then(() => extraCard(d, amount))), anyway('Something else'));
     if (x.by === 'bill') return say(`${x.name} is in your bills, so it’s counted already.`, b('go', 'Nothing to write', nothing), anyway('This is on top of it'));
@@ -179,15 +181,15 @@ const quietDay = (d) => { App.fresh = d; change((L) => { if (!L.quiet.includes(d
 // Who owes whom: "Raj owes you", "Raj and Priya owe you", "You owe Raj".
 const owes = (x) => (x.way === 'out' ? `You owe ${x.who || 'a friend'}` : !x.who ? 'Friends owe you' : `${cap(x.who)} ${/ and |,|&/.test(x.who) ? 'owe' : 'owes'} you`);
 // Where a line for an earlier day counts, when that isn't the money that is left now.
-function placeText(L, date) {
-  const now = App.today.slice(0, 7), from = L.months[now].from;
-  return date.slice(0, 7) < now ? ` It is on the page of ${monthName(date.slice(0, 7), { month: 'long' })}, so this month stays as it was.` : date < from ? ` Your first page began on ${shortDay(from)}, so it doesn’t lower what’s left. It shows under Where it went, in the ledger.` : '';
+function placeText(L, { date, cat }) {
+  const now = App.today.slice(0, 7), key = date.slice(0, 7), from = L.months[now].from, month = monthName(key, key.slice(0, 4) === now.slice(0, 4) ? { month: 'long' } : undefined);
+  return key < now ? (cat === 'car' ? ` It is on the Car page, under ${month}. This month stays as it was.` : ` It is on the page of ${month}, so this month stays as it was.`) : date < from ? ` Your first page began on ${shortDay(from)}, so it doesn’t lower what’s left. It shows under Where it went, in the ledger.` : '';
 }
 function echoLine(L) {
   const e = App.echo;
   if (!e || !L.entries.some((x) => x.id === e.id)) return null;
   const c = C.catOf(e.cat), what = e.cat === 'car' ? C.carOf(L, e.car).name.toLowerCase() : e.note && h('span', { class: 'hand' }, e.note), open = e.cut && ` ${owes(e.cut)} ${cashText(e.cut.left)}.`;
-  if (e.date !== App.today) return h('p', { class: 'echo' }, `Written for ${shortDay(e.date)}: `, cash(e.amount), what && [' for ', what], `.${placeText(L, e.date)}`, open);
+  if (e.date !== App.today) return h('p', { class: 'echo' }, `Written for ${fullDay(e.date)}: `, cash(e.amount), what && [' for ', what], `.${placeText(L, e)}`, open);
   if (open) return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), what && [' for ', what], '.', open);
   if (e.cat === 'car') return h('p', { class: 'echo' }, 'Written: ', cash(e.amount), ` for ${C.carOf(L, e.car).name.toLowerCase()}. The car this month: `, h('span', { class: 'mark' }, cash(C.carMonth(L, App.today.slice(0, 7)).total)), '.');
   const r = C.echo(L, e.cat, App.today);
@@ -210,7 +212,7 @@ function editEntry(e) {
   if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), L.debts.some((d) => d.id === e.debt) ? '. Removing it puts it back on the loan.' : '.'), remove]);
   if (e.src) return openCard(e.note || 'A line', [h('p', null, cash(e.amount), e.src === 'savings' ? ' paid from savings ' : ' paid from its jar ', day(e.date), '. Removing it puts the money back.'), remove]);
   const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount', oninput: () => { split.look(); amountField.lastChild.textContent = ''; } }), amountField = field(x ? 'Your own part' : 'Amount', amount, ' ');
-  const note = h('input', { type: 'text', value: e.note, maxlength: 80 }), on = dayBox(e.date);
+  const note = h('input', { type: 'text', value: e.note, maxlength: 80 }), on = dayBox(e.date, { onchange: () => more.at(on.input.value || e.date) });
   const more = carFields({ ...e, car: e.car || C.carKind(e.note) || 'other' }), cat = h('select', { onchange: () => { more.hidden = cat.value !== 'car'; } }, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === e.cat }, c.name)));
   more.hidden = e.cat !== 'car';
   const back = h('input', { type: 'checkbox', checked: e.amount < 0, onchange: () => { split.hidden = back.checked; } }), split = splitFields({ split: null }, () => C.parseAmount(amount.input.value));

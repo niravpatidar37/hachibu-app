@@ -17,12 +17,13 @@ const movePart = (old) => part(`${count(old.length, 'older line')} ${old.length 
 function costPart(L, v) {
   const add = h('button', { type: 'button', class: 'go', onclick: () => carCard() }, 'Write a car cost');
   if (!v.months.some((m) => m.total)) return partAt('car', 'What it costs', h('p', null, 'Write a tank of gas, an oil change or a repair, and each kind gets its own line here. A car loan and car insurance join by themselves.'), h('div', { class: 'line', style: 'margin-top:14px' }, add));
-  const long = v.months.slice(-12), year = App.carSpan === 'year' && long.length > 1, months = year ? long : [v.now], all = C.carTotals(L, months), top = Math.max(1, ...all.map((x) => x.total));
-  const fact = (value, name) => h('div', null, h('b', null, value), h('small', null, name));
+  const long = v.months.slice(-12), year = (App.carSpan || (v.now.total ? 'month' : 'year')) === 'year' && long.length > 1, began = L.started.slice(0, 7), months = year ? long : [v.now], all = C.carTotals(L, months), top = Math.max(1, ...all.map((x) => x.total));
+  const fact = (value, name) => h('div', null, h('b', null, value), h('small', null, name)), itself = ['loan', 'insurance'].filter((k) => months.some((m) => m.groups[k])); // these write themselves
   return partAt('car', 'What it costs',
     long.length > 1 && choices([['month', monthName(v.now.key, { month: 'long' })], ['year', long.length < 12 ? `Since ${monthName(long[0].key, { month: 'long' })}` : 'Last 12 months']], year ? 'year' : 'month', (x) => { App.carSpan = x; draw(); }, 'Which months'),
     h('span', { class: 'figure', style: 'margin-top:12px' }, cash(C.sum(months, (m) => m.total))),
     h('ul', { class: 'rows' }, all.map((x) => h('li', null, h('button', { type: 'button', class: 'row kind', onclick: () => kindCard(x) }, h('span', { class: 'pair' }, h('span', null, x.name, goes(x) > 0 && h('span', { class: 'tag' }, count(goes(x), 'time'))), cash(x.total)), h('span', { class: 'bar' }, h('i', { class: FIXED.includes(x.id) ? 'fixed' : null, style: `width:${Math.max(1, x.total / top * 100)}%` })))))),
+    year && long[0].key < began && itself.length > 0 && h('p', { class: 'sub small', style: 'margin-top:12px' }, `The ${itself.join(' and the ')} ${itself.length > 1 ? 'count' : 'counts'} from ${monthName(began, { month: 'long' })} on. The months before that only have what you wrote yourself.`),
     v.usual !== null ? h('div', { class: 'facts' }, fact(cashText(round(v.usual)), 'a usual month'), v.share !== null && fact(`${v.share}%`, 'of your pay'), v.perKm && fact(`${cents(v.perKm)}¢`, 'a kilometre, all in')) : h('p', { class: 'sub small', style: 'margin-top:12px' }, 'After the first full month you also see what a usual month costs.'),
     h('div', { class: 'line', style: 'margin-top:16px' }, add));
 }
@@ -45,9 +46,15 @@ function monthsPart(v) {
 // ---------- writing a cost ----------
 // What a line about the car can also say: its kind, the odometer and the litres. `e` is a line or a
 // half-typed draft, and `known` hides the kinds when they are clear already.
+const CLASH = {
+  number: () => 'Check the odometer.',
+  lower: (x) => `The odometer showed ${kmText(x.km)} on ${fullDay(x.date)}, so it can’t be lower after that.`,
+  higher: (x) => `The odometer showed ${kmText(x.km)} on ${fullDay(x.date)}, so it can’t be higher before that.`,
+  far: (x) => `That is more than 1,500 km a day since ${fullDay(x.date)}, when the odometer showed ${kmText(x.km)}.`,
+};
 function carFields(e, known, keep = () => {}) {
-  const L = App.state(), o = C.odometer(L, App.today), oops = h('p', { class: 'oops', role: 'alert' });
-  const km = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: 11, value: e.kmText ?? (e.km ? whole(e.km) : ''), placeholder: o ? `last time ${whole(o.km)}` : '', oninput: () => keep({ kmText: km.value }) });
+  const L = App.state(), oops = h('p', { class: 'oops', role: 'alert' });
+  const km = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: 11, value: e.kmText ?? (e.km ? whole(e.km) : ''), oninput: () => keep({ kmText: km.value }) });
   const litres = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', maxlength: 8, value: e.litresText ?? (e.litres || ''), oninput: () => keep({ litresText: litres.value }) });
   const kmField = field('Odometer in km, if you know it', km), litresField = field('Litres, from the receipt', litres);
   const kinds = choices(C.carKinds(L).map((k) => [k.id, k.name]), e.car, (k) => { keep({ car: k }); show(); }, 'What it was');
@@ -57,36 +64,47 @@ function carFields(e, known, keep = () => {}) {
   const el = h('div', { class: 'stack' }, kinds, h('div', { class: 'grid2' }, litresField, kmField), oops);
   el.pick = (k) => { kinds.set(k); show(); };
   el.kinds = kinds;
+  el.at = (date) => { const o = C.odometer(L, date); km.placeholder = o ? `last time ${whole(o.km)}` : ''; }; // the reading before that day
+  el.at(e.date || App.today);
   el.read = (date, paid) => {
-    const use = (f, box, read, fits) => { const text = f.hidden ? '' : box.value.trim(), n = text ? read(text) : null, ok = !text || (n !== null && fits(n)); box.classList.toggle('bad', !ok); return ok ? n : undefined; };
-    const k = use(kmField, km, C.parseKm, (n) => C.kmFits(L, date, n, e.id)), l = use(litresField, litres, C.parseLitres, (n) => C.litresFit(n, paid));
-    oops.textContent = !kinds.value ? 'Pick what kind of car cost it was.' : k === undefined ? 'That odometer doesn’t fit the readings before or after it.' : l === undefined ? 'Check the litres: with that amount, a litre would cost too much or the tank would be too big.' : '';
-    return oops.textContent ? null : { car: kinds.value, km: k || undefined, litres: l || undefined };
+    const typed = (f, box, read) => { const text = f.hidden ? '' : box.value.trim(); return text ? { n: read(text) } : null; };
+    const k = typed(kmField, km, C.parseKm), l = typed(litresField, litres, C.parseLitres), clash = k && C.kmClash(L, date, k.n, e.id), odd = !!l && (l.n === null || !C.litresFit(l.n, paid));
+    km.classList.toggle('bad', !!clash); litres.classList.toggle('bad', odd);
+    oops.textContent = !kinds.value ? 'Pick what kind of car cost it was.' : clash ? `${CLASH[clash.why](clash.at)} Leave it empty if you don’t know it.` : odd ? 'Check the litres, or leave them empty: with that amount, a litre would cost too much or the tank would be too big.' : '';
+    return oops.textContent ? null : { car: kinds.value, km: k ? k.n : undefined, litres: l ? l.n : undefined };
   };
   return el;
 }
 
-// One form for every car cost. From the service book the kind is known, and the cost may stay empty:
-// then only the day and the odometer are kept.
-function carForm(kind, known) {
-  const L = App.state(), first = C.firstDay(L), name = (id) => C.carOf(L, id).name;
+// One form for every car cost, of today or of any day before. From the service book the kind is known, and
+// the cost may stay empty: then only the day and the odometer are kept. `was` is the bill written just
+// before this one, for whoever has a pile of old ones to go through.
+function carForm(kind, known, was) {
+  const L = App.state(), name = (id) => C.carOf(L, id).name;
   let told = false; // the kind was picked by hand, so the note no longer changes it
-  const n = moneyBox(0, { oninput: () => ask.look() }), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Esso, Mr. Lube, the garage', oninput: () => { const k = C.carKind(note.value); if (k && !known && !told) { more.pick(k); show(); } ask.look(); } }), on = dayBox(App.today, { any: known, onchange: () => show() }), date = on.input;
-  const more = carFields({ car: kind }, known), nField = field(known ? 'What it cost' : 'How much', n, known && 'Leave it empty if it cost nothing, or if you wrote it down already.'), noteField = field('Where, or what', note);
-  const from = choices([['month', 'From this month'], ['savings', 'From savings']], 'month', null, 'Where the money comes from');
-  const show = () => { nField.hidden = noteField.hidden = !!known && date.value < first; from.hidden = date.value !== App.today || !more.kinds.value || C.carOf(L, more.kinds.value).group !== 'service'; };
-  const ask = countedAsk({}, () => ({ note: note.value, amount: nField.hidden ? null : C.parseAmount(n.input.value), date: date.value || App.today, car: more.kinds.value }), closeCard);
+  const n = moneyBox(0, { oninput: () => ask.look() }), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Esso, Mr. Lube, the garage', value: was ? was.note : '', oninput: () => { const k = C.carKind(note.value); if (k && !known && !told) { more.pick(k); show(); } ask.look(); } });
+  const on = dayBox(was ? was.date : App.today, { onchange: () => { more.at(date.value || App.today); show(); ask.look(); } }), date = on.input;
+  const more = carFields({ car: kind, date: date.value }, known), nField = field(known ? 'What it cost' : 'How much', n, known && 'Leave it empty if it cost nothing, or if you wrote it down already.'), noteField = field('Where, or what', note);
+  const from = choices([['month', 'From this month'], ['savings', 'From savings']], 'month', null, 'Where the money comes from'), another = h('button', { type: 'button', class: 'alt', onclick: () => write(true) }, 'Write it, and add another');
+  const loan = h('p', { class: 'sub small' }, 'The payments on the loan are in already.');
+  const show = () => { another.hidden = !!known || !(date.value < App.today); loan.hidden = !!known || !(C.carMonth(L, (date.value || App.today).slice(0, 7)).groups.loan > 0); from.hidden = date.value !== App.today || !more.kinds.value || C.carOf(L, more.kinds.value).group !== 'service'; };
+  const ask = countedAsk({}, () => ({ note: note.value, amount: C.parseAmount(n.input.value), date: date.value || App.today, car: more.kinds.value }), closeCard);
   more.kinds.addEventListener('click', () => { told = true; show(); ask.look(); }); show();
-  return form(() => {
-    const a = nField.hidden ? 0 : n.read(!!known), ok = on.read(), x = more.read(date.value || App.today, a || 0);
+  function write(again) {
+    const a = n.read(!!known), ok = on.read(), x = more.read(date.value || App.today, a || 0);
     if (a === null || !ok || !x) return;
     if (!ask.look()) { ask.show(); return; }
-    closeCard();
     const line = { amount: a, note: note.value.trim() || name(x.car), cat: 'car', ...x }, saved = from.value === 'savings' && !from.hidden;
-    change((X) => { if (!a) C.serviceDone(X, x.car, { date: date.value, km: x.km }); else if (saved) C.fromSavings(X, line, App.today); else X.entries.push({ id: C.uid(), date: date.value, ...line }); }, a ? `${name(x.car)}: ${cashText(a)}${saved ? ' from savings' : ''}.` : `${name(x.car)} written in the service book.`);
-  }, nField, more, h('div', { class: 'grid2' }, on, noteField), ask, from, h('button', { class: 'go' }, 'Write it down'));
+    const said = a ? `${name(x.car)}: ${cashText(a)}${saved ? ' from savings' : ''}${ok < App.today ? ` for ${fullDay(ok)}` : ''}.` : `${name(x.car)} written in the service book.`;
+    closeCard(); showSpan(ok);
+    change((X) => { if (!a) C.serviceDone(X, x.car, { date: ok, km: x.km }); else if (saved) C.fromSavings(X, line, App.today); else X.entries.push({ id: C.uid(), date: ok, ...line }); }, !again && said);
+    if (again) carCard(x.car, { date: ok, note: note.value.trim(), said });
+  }
+  return form(() => write(false), was && h('div', { class: 'kept', role: 'status' }, stamp('済', true), h('p', null, h('b', null, 'Saved. '), was.said, ' Now the next one.')), h('div', { class: 'grid2' }, nField, on), more, noteField, ask, from, h('div', { class: 'line' }, h('button', { class: 'go' }, 'Write it down'), another), loan);
 }
-const carCard = (kind) => openCard('A car cost', [carForm(kind || 'gas'), C.carMonth(App.state(), App.today.slice(0, 7)).groups.loan > 0 && h('p', { class: 'sub small' }, 'The payments on the loan are in already.')]);
+// A cost from an earlier month is out of sight while the page shows only this one.
+function showSpan(date) { if (date.slice(0, 7) < App.today.slice(0, 7)) App.carSpan = 'year'; }
+const carCard = (kind, was) => openCard('A car cost', carForm(kind || 'gas', false, was));
 
 // ---------- the service book ----------
 const ABOUT = {
