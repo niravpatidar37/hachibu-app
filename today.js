@@ -15,9 +15,11 @@ function glancePart(L) {
   const tap = (name, text, right, f) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, name), h('span', { class: 'sub small', style: 'display:block' }, text)), right)), line = (name, text, right, anchor) => tap(name, text, right, () => go('ledger', anchor));
   const start = (text) => h('span', { class: 'sub' }, text), open = C.openFriends(L), of = (way) => C.sum(open.filter((x) => x.way === way), (x) => x.left);
   const b = C.bankNow(L, App.today), x = b && C.bankAhead(L, App.today);
+  const moved = b ? b.moves.filter((e) => e.date === App.today && ['pay', 'bill', 'loan'].includes(e.kind)) : [], gone = moved.filter((e) => e.kind !== 'pay'); // what went by itself today
+  const went = moved.length > 0 && `${[moved.length > gone.length && 'your pay came in', gone.length > 1 ? `${gone.length} bills went out` : gone.length && `${gone[0].name} went out`].filter(Boolean).join(', ')} today`;
   return partAt('glance', 'At a glance', h('ul', { class: 'rows' },
     !b ? tap('Bank account', 'type it once, then it goes along', start('add it'), () => bankCard()) : b.now === null ? line('Bank account', 'the last balance is too old', start('type it'), 'bank')
-      : line('Bank account', x && x.out ? h('span', { class: 'mark' }, x.out === App.today ? 'short today' : `runs short around ${shortDay(x.out)}`) : x && x.events.some((e) => e.kind === 'pay' && e.date === App.today) ? 'your pay joins once you stamp it' : x ? `lowest point ${x.low.date === App.today ? 'today' : `around ${shortDay(x.low.date)}: ${cashText(round(x.low.amount))}`}` : `typed on ${shortDay(b.on)}`, cash(round(b.now)), 'bank'),
+      : line('Bank account', x && x.out ? h('span', { class: 'mark' }, x.out === App.today ? 'short today' : `runs short around ${shortDay(x.out)}`) : went ? went : x ? `lowest point ${x.low.date === App.today ? 'today' : `around ${shortDay(x.low.date)}: ${cashText(round(x.low.amount))}`}` : `typed on ${shortDay(b.on)}`, cash(round(b.now)), 'bank'),
     v.list.length ? line('Debt', v.end ? `gone by ${monthName(v.end.slice(0, 7))}` : v.rest ? `gone by ${monthName(v.rest.slice(0, 7))}, except ${v.stuck.map(called).join(' and ')}` : 'no last day yet', cash(round(v.total)), 'debts') : line('Debt', L.debts.some((d) => d.done) ? 'all of it is paid' : 'a car loan counts itself down here', start(L.debts.length ? 'none' : 'add it'), 'debts'),
     s_.score ? line('Credit score', s_.now ? `next: ${PLAN[s_.now.id][0].toLowerCase()}${PLAN[s_.now.id].slice(1)}` : s_.score.band.toLowerCase(), h('span', { class: 'amt' }, s_.score.last), 'credit') : line('Credit score', 'what lifts it, soonest first', start('write it'), 'credit'),
     line('Car', item && item.state !== 'unknown' && item.state !== 'ok' ? `${item.name.toLowerCase()}: ${item.state === 'due' ? 'due now' : 'soon'}` : 'gas, oil, brakes, this month', now && now.total ? cash(round(now.total)) : start('start'), 'car'),
@@ -248,12 +250,7 @@ function nextPart(L, v) {
   const alt = (t, f) => h('button', { type: 'button', class: 'alt', onclick: f }, t);
   switch (step.id) {
     case 'open': return box(`Open ${monthName(v.key, { month: 'long' })}`, 'Four questions, about two minutes. The rest of the month follows from them.', go_('Open the page', openMonth));
-    case 'payday': {
-      const c = step.cheque;
-      const stampIt = (came, moved) => { App.freshHabit = 'hachibu'; change((X) => C.stampPayday(X, c.date, came, moved, App.today), moved ? `${cashText(moved)} set aside.` : 'Skipped this payday.'); };
-      return box(['Payday: move ', cash(c.move), ' first'], c.extra ? `The cheque from ${day(c.date)} is this month’s extra one. You already live on the usual ones, so all of it can go.` : `The cheque from ${day(c.date)}. Send it to a separate account in your bank app, then stamp it here.`,
-        go_('I moved it', () => stampIt(c.came, c.move)), alt('Other amounts', () => paydayCard(c)), h('button', { type: 'button', class: 'quiet', onclick: () => stampIt(c.came, 0) }, 'Skip this one'));
-    }
+    case 'payday': { const a = paydayAsk(L, step.cheque); return box(a.title, a.text, ...a.buttons); }
     case 'want': {
       const w = step.want, n = C.daysOfMoney(w.price, v.usualDay);
       return box(['Still want the ', h('span', { class: 'hand' }, w.name), '?'], ['The wait is over. It costs ', cash(w.price), n ? `, or ${count(n, 'day')} of everyday money.` : '.'],
@@ -303,15 +300,28 @@ function nextPart(L, v) {
 }
 const practise = (min) => { App.freshHabit = 'shokunin'; change((L) => { L.craft.log[App.today] = (L.craft.log[App.today] || 0) + min; }, `${min} minutes of practice.`); };
 
+// What to do with a pay that is in. When the account would run short before the next one, it says how much can really go.
+function paydayAsk(L, c) {
+  const n = C.spare(L, c, App.today), b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text), moved = (x) => () => stampPay(c, c.came, x);
+  const other = b('alt', 'Other amounts', () => paydayCard(c)), skip = b('quiet', 'Skip this one', moved(0)), came = `Your pay from ${day(c.on)} is in.`, plan = `The plan is ${cashText(c.move)} for savings`;
+  if (n >= c.move) return { title: ['Payday: move ', cash(c.move), ' first'], text: `${c.extra ? `The cheque from ${day(c.on)} is this month’s extra one. You already live on the usual ones, so all of it can go.` : came} Move this part to your savings in your bank’s app, then tap here, and it is added to them.`, buttons: [b('go', 'I moved it', moved(c.move)), other, skip] };
+  if (n > 0) return { title: ['Payday: move ', cash(n), ' this time'], text: `${came} ${plan}, but then your account runs short before the next pay. This much it can do without.`, buttons: [b('go', `I moved ${cashText(n)}`, moved(n)), other, skip] };
+  return { title: 'Payday: leave it in this time', text: `${came} ${plan}, but your account needs all of it until the next pay.`, buttons: [b('go', 'Leave it in', moved(0)), other] };
+}
+// What moved to savings leaves the everyday account and is added to the savings account. The pay itself came in without this.
+function stampPay(c, came, moved) {
+  App.freshHabit = 'hachibu';
+  change((L) => C.stampPayday(L, c.date, came, moved, App.today), moved ? `${cashText(moved)} went into your savings account.` : 'It stays in your account this time.');
+}
 function paydayCard(c) {
   const came = moneyBox(c.came), moved = moneyBox(c.move);
   came.input.addEventListener('input', () => { const n = C.parseAmount(came.input.value); if (n) moved.input.value = C.money(C.toMove(App.state().settings, n, c.extra)).digits; });
-  openCard(`Payday, ${day(c.date)}`, form(() => {
+  openCard(`Payday, ${day(c.on)}`, form(() => {
     const a = came.read(), b = moved.read(true);
     if (a === null || b === null) return;
-    closeCard(); App.freshHabit = 'hachibu';
-    change((L) => C.stampPayday(L, c.date, a, b, App.today), `${cashText(b)} set aside.`);
-  }, field('How much came in', came, 'Overtime, sick days, a smaller January cheque: write what really landed.'), field('How much you moved', moved, 'Filled in from your plan. Change it if you moved something else.'), h('button', { class: 'go' }, 'Stamp it')));
+    closeCard();
+    stampPay(c, a, b);
+  }, field('How much came in', came, 'Overtime, sick days, a smaller January cheque: write what really landed.'), field('How much you moved', moved, 'Filled in from your plan. Change it if you moved something else, also to 0.'), h('button', { class: 'go' }, 'Stamp it')));
 }
 
 // ---------- the month as a stamp card ----------

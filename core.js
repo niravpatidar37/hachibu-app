@@ -69,6 +69,26 @@
     return { key: start.slice(0, 7), start, end, days: daysBetween(start, end) + 1 };
   }
   const periodOf = (day) => shiftPeriod(day.slice(0, 7), 0);
+
+  // ---------- days the banks move money ----------
+  // Direct deposits and automatic payments only move while the banks' payment system is open: Monday to Friday,
+  // except on these holidays. One that falls on a weekend moves to the next weekday.
+  // Source: payments.ca, "System closure schedule" of 2026 and 2027, read December 2026.
+  const weekday = (d) => new Date(utc(d)).getUTCDay(), weekend = (d) => weekday(d) % 6 === 0;
+  function goodFriday(y) { // two days before Easter, by the church's own sum
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+    return addDays(`${y}-${pad(Math.floor(n / 31))}-${pad(n % 31 + 1)}`, -2);
+  }
+  const holidays = {};
+  function bankHolidays(year) {
+    if (holidays[year]) return holidays[year];
+    const monday = (md) => { const d = `${year}-${md}`; return addDays(d, (8 - weekday(d)) % 7); }; // the first one from that day on
+    const out = new Set([goodFriday(Number(year)), monday('05-18'), monday('09-01'), monday('10-08')]); // Victoria Day, Labour Day, Thanksgiving
+    for (const md of ['01-01', '07-01', '09-30', '11-11', '12-25', '12-26']) { let d = `${year}-${md}`; while (weekend(d) || out.has(d)) d = addDays(d, 1); out.add(d); }
+    return (holidays[year] = out);
+  }
+  const bankOpen = (d) => !weekend(d) && !bankHolidays(d.slice(0, 4)).has(d);
   const within = (from, to) => (x) => x.date >= from && x.date <= to;
 
   // ---------- paydays ----------
@@ -86,6 +106,13 @@
     }
     const days = (pay.days || [1]).map((d) => `${p.key}-${pad(Math.min(d, p.days))}`);
     return [...new Set(days)].sort();
+  }
+  // The day a pay is really there. When the banks are closed on payday, it comes on the last open day before.
+  // Somebody who is paid every week or two on a weekend picked that day themself, so there it stays.
+  function payLands(pay, date) {
+    if (weekend(date) && (pay.every === 'week' || pay.every === '2weeks')) return date;
+    while (!bankOpen(date)) date = addDays(date, -1);
+    return date;
   }
 
   // ---------- hara hachi bu: 80 / 20 ----------
@@ -292,15 +319,16 @@
     const cur = periodOf(today).key;
     return [shiftPeriod(cur, -1).key, cur]
       .flatMap((k) => (L.months[k] || {}).cheques || [])
-      .filter((c) => !c.stamped && c.date <= today);
+      .map((c) => ({ ...c, on: payLands(L.settings.pay, c.date) }))
+      .filter((c) => !c.stamped && c.on <= today);
   }
   function nextPayday(L, today) {
     const cur = periodOf(today);
-    return [cur, shiftPeriod(cur.key, 1)].flatMap((p) => paydaysIn(L.settings.pay, p)).find((d) => d > today) || null;
+    return [cur, shiftPeriod(cur.key, 1)].flatMap((p) => paydaysIn(L.settings.pay, p)).map((d) => payLands(L.settings.pay, d)).find((d) => d > today) || null;
   }
 
   const addSaving = (L, date, n, kind, note) => L.savings.push({ id: uid(), date, amount: n, kind, note: note || '' });
-  const savings = (L) => r2((L.settings.opening || 0) + sum(L.savings, (s) => (s.kind === 'out' || s.kind === 'invest' ? -s.amount : s.amount)));
+  const savings = (L) => r2((L.settings.opening || 0) + sum(L.savings, (s) => (s.kind === 'out' || s.kind === 'invest' || s.kind === 'back' ? -s.amount : s.amount)));
 
   // ---------- kaizen: one small step a month ----------
   // About 1.5% of a month's pay, rounded to a number you'd say out loud.
@@ -527,6 +555,13 @@
     const id = uid();
     L.entries.push({ id, date: today, amount: n, cat: 'unexpected', note: 'Moved to savings' });
     L.savings.push({ id: uid(), date: today, amount: n, kind: 'extra', note, ref: id });
+  }
+  // Between your own two accounts: `n` into the savings, or out of them when it is less than nothing. That is neither
+  // spending nor income, so the month stays as it is.
+  function moveOver(L, n, today) {
+    const id = uid();
+    L.savings.push({ id, date: today, amount: Math.abs(n), kind: n > 0 ? 'moved' : 'back', note: '' });
+    return id;
   }
   // The savings as the bank shows them: interest came in, or something was moved that nobody wrote down.
   function readSavings(L, n) {
@@ -1143,39 +1178,56 @@
 
   // ---------- in the bank ----------
   // The everyday account. Now and then the bank says what is in it, and from there it goes along with what
-  // the ledger knows. What is dated before that day was in the balance already. On the day itself `has` is
-  // what was written by then, and `wait` what goes by itself but hadn't gone yet: a bill, a loan, the pay.
+  // the ledger knows: pay on payday, bills and loans on their days, and every line. What is dated before the day
+  // of the balance was in it already. On the day itself `has` is what was written by then.
   // `cards` is what was on the cards that are paid in full. That money is spoken for, because what you buy
   // with a card counts when you write it, not when the card is paid.
   const billDay = (b, p) => `${p.key}-${pad(Math.min(b.day || 1, p.days))}`; // one without a day counts on the 1st, to be on the safe side
   const goesOut = (b) => b.kind !== 'loan' && b.kind !== 'yearly', byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   const closedIn = (L, from, to) => { for (let p = periodOf(from); p.start <= to; p = shiftPeriod(p.key, 1)) if (!L.months[p.key]?.bills) return true; return false; };
 
+  // The pays of a month: as its page has them, or by the plan when it has no page yet. `on` is the day they are there,
+  // which for a payday on the 1st can be in the month before.
+  function paysOf(L, p) {
+    const m = L.months[p.key], { pay } = L.settings;
+    const all = m && m.cheques ? [...Object.entries(m.stamps).map(([date, x]) => ({ date, came: x.came, stamped: true })), ...m.cheques.filter((c) => !c.stamped)]
+      : L.lean ? [] : paydaysIn(pay, p).map((date) => ({ date, came: pay.amount, move: toMove(L.settings, pay.amount, false) }));
+    return all.map((c) => ({ ...c, on: payLands(pay, c.date) }));
+  }
+  const CLOSED_AT_MOST = 6; // days in a row, with room to spare
+  // Whether something that goes by itself was in the balance `x`, or has happened by the day `x` when nothing was typed.
+  // `date` is when it is due, `on` when it is there. A balance can say otherwise: `wait` names what was due but hadn't
+  // gone yet, `has` a pay that was there before its day. The first version named only what it was, and meant that day.
+  function inIt(x, key, date, on) {
+    const id = `${key}@${date}`, wait = x.wait || [];
+    return (x.has || []).includes(id) || (on <= x.date && !wait.includes(id) && !(wait.includes(key) && (on === x.date || date === x.date)));
+  }
+
   // Everything that went in or out after the balance `a` and up to `b`: the next one, or just a day.
   function bankMoves(L, a, b) {
     const out = [], lines = new Set(L.entries.map((e) => e.id)), shared = new Map(L.friends.map((x) => [x.ref, x]));
     const between = (date, after, by) => (date > a.date || (date === a.date && after)) && (date < b.date || (date === b.date && by));
-    const typed = (x) => between(x.date, !a.has.includes(x.id), !b.has || b.has.includes(x.id)), itself = (key, date) => between(date, a.wait.includes(key), !b.wait || !b.wait.includes(key));
+    const typed = (x) => between(x.date, !a.has.includes(x.id), !b.has || b.has.includes(x.id)), itself = (key, date, on = date) => inIt(b, key, date, on) && !inIt(a, key, date, on);
     const add = (date, kind, name, n) => { if (n) out.push({ date, kind, name, amount: r2(n) }); };
     for (const e of L.entries) {
       const x = shared.get(e.id);
-      if (typed(e) && e.src !== 'savings' && !e.noCash && !(x && x.way === 'out') && !(e.debt && a.cards[e.debt] !== undefined)) add(e.date, 'line', e.note, -(e.whole || e.amount));
+      if (typed(e) && e.src !== 'savings' && !e.noCash && !(x && x.way === 'out') && !(e.debt && a.cards[e.debt] !== undefined)) add(e.date, 'line', e.note || catOf(e.cat).name, -(e.whole || e.amount));
     }
     for (const x of L.friends) {
-      if (x.way === 'back' && !lines.has(x.ref) && typed({ id: x.ref, date: x.date })) add(x.date, 'line', x.note, -x.amount); // all of it was for them
-      for (const y of x.log || []) if (typed(y)) add(y.date, 'friend', x.who, x.way === 'back' ? y.amount : -y.amount);
+      if (x.way === 'back' && !lines.has(x.ref) && typed({ id: x.ref, date: x.date })) add(x.date, 'line', x.note || 'For friends', -x.amount); // all of it was for them
+      for (const y of x.log || []) if (typed(y)) add(y.date, 'friend', x.who || 'A friend', x.way === 'back' ? y.amount : -y.amount);
     }
-    for (const x of L.extraIn) if (typed(x)) add(x.date, 'in', x.note, x.amount);
-    for (const x of L.savings) if ((x.kind === 'payday' || x.kind === 'extra') && !lines.has(x.ref) && typed(x)) add(x.date, 'saved', 'To savings', -x.amount);
-    for (let p = periodOf(a.date); p.start <= b.date; p = shiftPeriod(p.key, 1)) {
+    for (const x of L.extraIn) if (typed(x)) add(x.date, 'in', x.note || 'Money in', x.amount);
+    for (const x of L.savings) if (['payday', 'extra', 'moved'].includes(x.kind) && !lines.has(x.ref) && typed(x)) add(x.date, 'saved', 'To savings', -x.amount); else if (x.kind === 'back' && typed(x)) add(x.date, 'back', 'From savings', x.amount);
+    for (let p = periodOf(addDays(a.date, -CLOSED_AT_MOST)), end = addDays(b.date, CLOSED_AT_MOST); p.start <= end; p = shiftPeriod(p.key, 1)) {
       const m = L.months[p.key];
-      for (const [date, x] of Object.entries(m.stamps)) if (itself('pay', date)) add(date, 'pay', 'Pay', x.came);
-      if (b.has) for (const c of m.cheques) if (!c.stamped && itself('pay', c.date)) add(c.date, 'pay', 'Pay', c.came); // the bank had it before it was stamped
+      for (const c of paysOf(L, p)) if (itself('pay', c.date, c.on)) add(c.on, 'pay', 'Pay', c.came); // stamped or not: a stamp only puts the amount right
+      if (!m) continue;
       for (const x of m.bills.filter(goesOut)) if (itself(x.id, billDay(x, p))) add(billDay(x, p), 'bill', x.name, -x.amount);
       for (const d of L.debts) if (a.cards[d.id] === undefined && m.bills.some((x) => x.id === 'd:' + d.id)) for (const date of paidBefore(d, p)) if (itself(d.id, date)) add(date, 'loan', d.name, -d.pay.amount);
     }
-    for (const x of loanLines(L, a.date, b.date)) if (!x.extra && a.cards[x.debt] === undefined && itself(x.debt, x.date)) add(x.date, 'loan', x.name, -x.paid);
-    return out.sort(byDate);
+    for (const x of loanLines(L, addDays(a.date, -CLOSED_AT_MOST), b.date)) if (!x.extra && a.cards[x.debt] === undefined && itself(x.debt, x.date)) add(x.date, 'loan', x.name, -x.paid);
+    return out.sort((x, y) => byDate(x, y) || (y.kind === 'pay') - (x.kind === 'pay')); // on payday the pay comes first
   }
 
   // What the lines missed between two balances: less than nothing when money went out that nobody wrote
@@ -1183,30 +1235,58 @@
   function bankOff(L, a, b) {
     if (!a || closedIn(L, a.date, b.date)) return null;
     const both = Object.keys(a.cards), onCards = (x) => sum(both, (id) => x.cards[id] || 0);
-    return r2(b.amount - onCards(b) - (a.amount - onCards(a) + sum(bankMoves(L, a, b), amount)));
+    return r2(b.amount - onCards(b) - (a.amount - onCards(a) + sum(bankMoves(L, a, b), amount))) || 0; // never "-0"
   }
-  // `now` is null after a month the ledger stayed closed in: too much happened that it doesn't know.
-  // `paid` went to a card for things written earlier, so it can be what is missing.
+  // `now` is null after a month in which nothing was written: too much happened that it doesn't know. `moves` is
+  // everything since, with what was `left` after each.
+  // `paid` went to a card for things written earlier, so it can be what is missing. `over` can be, too: the savings
+  // were typed with this balance, and changed the other way (less than nothing when it came out of them).
   function bankNow(L, today) {
     const [a, b] = [L.bank.at(-2), L.bank.at(-1)];
     if (!b) return null;
-    const lost = closedIn(L, b.date, today), moves = lost ? [] : bankMoves(L, b, { date: today });
+    let left = b.amount;
+    const lost = closedIn(L, b.date, today), moves = lost ? [] : bankMoves(L, b, { date: today }).map((x) => ({ ...x, left: (left = r2(left + x.amount)) }));
     const paid = a ? sum(loanLines(L, a.date, b.date).filter((x) => x.extra && a.cards[x.debt] === undefined && !L.savings.some((s) => s.ref === x.extra)), (x) => x.paid) : 0;
-    return { said: b.amount, on: b.date, cards: sum(Object.values(b.cards), (n) => n), moves, now: lost ? null : r2(b.amount + sum(moves, amount)), off: bankOff(L, a, b), paid, ok: !!b.ok };
+    const off = bankOff(L, a, b), up = b.up || 0, over = off * up < 0 ? Math.sign(up) * Math.min(Math.abs(off), Math.abs(up)) : 0;
+    return { said: b.amount, on: b.date, cards: sum(Object.values(b.cards), (n) => n), moves, now: lost ? null : left, off, paid, over, ok: !!b.ok };
   }
-  // The balance the bank shows today. Returns what the lines missed since the one before, if there is one.
-  function readBank(L, n, today, wait = []) {
+  // The balance the bank shows today, and the savings when they were typed with it. Returns what the lines missed since
+  // the one before, if there is one. When the savings gained exactly that, it went over, and nothing is missing.
+  function readBank(L, n, today, wait = [], early = [], saved) {
+    const up = saved === undefined ? 0 : readSavings(L, saved);
     while (L.bank.length && L.bank.at(-1).date >= today) L.bank.pop(); // typed again on the same day: the last one counts
+    const known = L.bank.length ? L.bank.at(-1).has.filter((id) => id.includes('@') && id.split('@')[1] >= today) : []; // an early pay that was in the balance before is in this one too
     const has = [...L.entries, ...L.savings, ...L.extraIn, ...L.friends.flatMap((x) => [{ id: x.ref, date: x.date }, ...(x.log || [])])].filter((x) => x.date === today).map((x) => x.id);
-    L.bank.push({ date: today, amount: n, cards: Object.fromEntries(L.debts.filter((d) => d.limit && d.full).map((d) => [d.id, owed(d, today)])), has, wait });
+    L.bank.push({ date: today, amount: n, cards: Object.fromEntries(L.debts.filter((d) => d.limit && d.full).map((d) => [d.id, owed(d, today)])), has: [...has, ...early, ...known], wait, up });
+    const b = bankNow(L, today);
+    if (b.over && r2(b.off + up) === 0) wentOver(L, today);
     return bankNow(L, today).off;
   }
-  // What goes by itself today. The bank may show it already, or not yet.
+  // What the savings gained or lost was not a mistake in them: it went over from the one account to the other.
+  function wentOver(L, today) {
+    const x = L.bank.at(-1), n = bankNow(L, today).over;
+    L.settings.opening = r2(L.settings.opening - n);
+    x.up = r2(x.up - n);
+    inBalance(L, moveOver(L, n, x.date));
+  }
+  // What goes by itself today, and what was due while the banks were closed, because that can still be on its way.
+  // A pay of the next three days is there too (`early`): some banks hand it out before its day. `in` is what the bank
+  // most likely shows. What the balance before had in it isn't asked about again.
   function bankToday(L, today) {
-    const p = periodOf(today), m = L.months[p.key];
-    return [...m.cheques.filter((c) => c.date === today).map((c) => ({ key: 'pay', name: 'Pay', amount: c.came })),
-      ...m.bills.filter((b) => goesOut(b) && billDay(b, p) === today).map((b) => ({ key: b.id, name: b.name, amount: -b.amount })),
-      ...loanLines(L, today, today).filter((x) => !x.extra).map((x) => ({ key: x.debt, name: x.name, amount: -x.paid }))];
+    const before = L.bank.filter((x) => x.date < today).at(-1), same = L.bank.find((x) => x.date === today), out = [];
+    const ask = (key, name, n, date, on = date) => {
+      const early = on > today, id = `${key}@${date}`;
+      let goes = date; // the last day it can take: after a closed payday some employers pay later, not earlier
+      while (!bankOpen(goes)) goes = addDays(goes, 1);
+      if ((early ? on > addDays(today, 3) : goes < today) || (before && inIt(before, key, date, on))) return;
+      out.push({ key: id, name, amount: r2(n), on, early, in: same ? inIt(same, key, date, on) : !early && !(goes > today && before && before.wait.includes(id)) });
+    };
+    for (let p = periodOf(addDays(today, -CLOSED_AT_MOST)), end = addDays(today, CLOSED_AT_MOST); p.start <= end; p = shiftPeriod(p.key, 1)) {
+      for (const c of paysOf(L, p)) ask('pay', 'Pay', c.came, c.date, c.on);
+      for (const x of (L.months[p.key]?.bills || []).filter(goesOut)) if (billDay(x, p) <= today) ask(x.id, x.name, -x.amount, billDay(x, p));
+    }
+    for (const x of loanLines(L, addDays(today, -CLOSED_AT_MOST), today)) if (!x.extra) ask(x.debt, x.name, -x.paid, x.date);
+    return out.sort((x, y) => (x.on < y.on ? -1 : x.on > y.on ? 1 : 0));
   }
   // Something that is written now, but was in the last balance already.
   const inBalance = (L, id) => { L.bank.at(-1).has.push(id); };
@@ -1218,8 +1298,8 @@
   }
 
   // The month ahead: pay, bills, loans and yearly costs on their days, and the everyday money spread evenly.
-  // `low` is the least there is in it, `out` the first day there is less than nothing. Without an income
-  // there is no plan to look ahead with.
+  // `low` is the least there is in it, `out` the first day there is less than nothing, and `hold` what goes to
+  // savings before that lowest day. Without an income there is no plan to look ahead with.
   function bankAhead(L, today) {
     const b = bankNow(L, today);
     if (!b || b.now === null || L.lean) return null;
@@ -1227,20 +1307,17 @@
     const events = [], add = (date, kind, name, n) => { if (n) events.push({ date, kind, name, amount: r2(n) }); }, coming = (date) => date > today && date <= to;
     ensureMonth(X, next.start);
     for (const [id, n] of Object.entries(said.cards)) add(today, 'card', (L.debts.find((d) => d.id === id) || { name: 'A card' }).name, -n);
-    for (const c of duePaydays(L, today)) { // passed, but not stamped yet
-      if (c.date > said.date || (c.date === said.date && said.wait.includes('pay'))) add(today, 'pay', 'Pay', c.came);
-      add(today, 'saved', 'To savings', -c.move);
+    for (const p of [shiftPeriod(here.key, -1), here, next, shiftPeriod(next.key, 1)]) for (const c of p.start < here.start && !X.months[p.key] ? [] : paysOf(X, p)) {
+      if (coming(c.on) && !inIt(said, 'pay', c.date, c.on)) add(c.on, 'pay', 'Pay', c.came);
+      if (!c.stamped && c.on <= to) add(c.on > today ? c.on : today, 'saved', 'To savings', -c.move); // the pay is there, this part is still to go
     }
-    for (const p of [here, next]) {
-      const m = X.months[p.key];
-      for (const c of m.cheques) if (coming(c.date)) { add(c.date, 'pay', 'Pay', c.came); if (!c.stamped) add(c.date, 'saved', 'To savings', -c.move); }
-      for (const x of m.bills.filter(goesOut)) if (coming(billDay(x, p))) add(billDay(x, p), 'bill', x.name, -x.amount);
-    }
+    for (const p of [here, next]) for (const x of X.months[p.key].bills.filter(goesOut)) if (coming(billDay(x, p))) add(billDay(x, p), 'bill', x.name, -x.amount);
     for (const x of loanLines(L, addDays(today, 1), to)) if (!x.extra && said.cards[x.debt] === undefined) add(x.date, 'loan', x.name, -x.paid);
     for (const y of L.yearly) if (y.due <= next.key) add(y.due <= here.key ? today : next.start, 'yearly', y.name, -y.amount);
     events.sort(byDate);
     const v = monthView(L, here.key, today), even = (left, days) => Math.max(0, Math.floor(cents(left) / days)) / 100;
-    const nextDay = even(monthView(X, next.key, next.start).pot, next.days), day = v.left > 0 ? even(v.left, v.daysLeft) : nextDay; // past the line it goes on like a usual day
+    const nextDay = even(monthView(X, next.key, next.start).pot, next.days), usual = even(v.limit - v.bills, here.days);
+    const day = v.left > 0 ? Math.min(even(v.left, v.daysLeft), usual) : nextDay; // what is left over isn't spent on the last day, and past the line it goes on like a usual day
     let end = b.now, spend = 0, low = null, out = null;
     for (let d = today; d <= to; d = addDays(d, 1)) {
       const n = d <= here.end ? day : nextDay;
@@ -1249,7 +1326,31 @@
       if (!low || end < low.amount) low = { date: d, amount: end };
       if (end < 0 && !out) out = d;
     }
-    return { now: b.now, to, events, day, nextDay, spend, end, low, out, missing: L.bills.filter((x) => x.amount > 0 && !x.day).length };
+    // The same as a statement, with what is left after every line. The everyday money until the day before a pay is one
+    // line, so the lowest point can be read there. What leaves for savings arrives there: `saved` is what they are then.
+    const steps = [];
+    let left = b.now, kept = savings(L), from = today;
+    const live = (until) => {
+      let n = 0, days = 0;
+      for (; from <= until; from = addDays(from, 1), days++) n = r2(n + (from <= here.end ? day : nextDay));
+      if (n) steps.push({ date: until, kind: 'spend', name: 'Everyday things', amount: -n, left: (left = r2(left - n)), days });
+    };
+    for (const e of events) {
+      if (e.kind === 'pay') live(addDays(e.date, -1));
+      left = r2(left + e.amount);
+      steps.push(e.kind === 'saved' ? { ...e, left, saved: (kept = r2(kept - e.amount)) } : { ...e, left });
+    }
+    live(to);
+    const hold = r2(-sum(events.filter((e) => e.kind === 'saved' && e.date <= low.date), amount)) || 0;
+    return { now: b.now, to, events, steps, savings: kept, day, nextDay, spend, end, low, out, hold, missing: L.bills.filter((x) => x.amount > 0 && !x.day).length };
+  }
+
+  // How much of the pay `c` can go to savings: the plan, or less when the account would run short before the next pay.
+  function spare(L, c, today) {
+    const x = bankAhead(L, today), next = x ? x.steps.findIndex((e) => e.kind === 'pay') : 0;
+    if (!x) return c.move;
+    const low = Math.min(x.now, ...x.steps.slice(0, next < 0 ? undefined : next).map((e) => e.left));
+    return Math.max(0, Math.min(c.move, Math.floor(c.move + low)));
   }
 
   // ---------- when work becomes optional ----------
@@ -1475,14 +1576,14 @@
 
   return {
     r2, sum, money, parseAmount, parseBalance, PROVINCES, taxOf, withTax,
-    iso, addDays, daysBetween, periodOf, shiftPeriod, usualCheques, paydaysIn, toMove,
+    iso, addDays, daysBetween, periodOf, shiftPeriod, bankOpen, usualCheques, paydaysIn, payLands, toMove,
     CATS, catOf, uid, newLedger, firstMonth, ensureMonth, monthView, echo, leaks, guessCat,
     stampPayday, duePaydays, nextPayday, addSaving, savings, niceStep, kaizenIdeas, chooseKaizen, kaizenStatus,
     wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
-    changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
+    changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, moveOver, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
     owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
-    CAR, carKind, isCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, bankToday, readBank, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
+    CAR, carKind, isCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
   };
 });

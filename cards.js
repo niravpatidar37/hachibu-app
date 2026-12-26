@@ -9,6 +9,7 @@ function otherCard() {
     item('Money came in', 'Tax refund, benefit, bonus, gift, side work', () => moneyInCard()),
     item('I shared a bill with friends', 'Who paid, your part, and who still owes whom', friendsCard),
     item('I got money back', 'A return, a refund', returnCard),
+    item('I moved money to or from savings', 'From one of your accounts to the other', overCard),
     item('I cancelled a subscription', 'Or a bill changed or ended', () => { closeCard(); go('ledger', 'bills'); }),
     C.openDebts(L, App.today).length > 0 && item('I sent something extra to a loan', 'On top of the regular payment', () => extraCard(C.firstDebt(L, App.today))),
     item('Something for the car', 'Gas, an oil change, brakes, tires, a repair', () => carCard()),
@@ -21,7 +22,7 @@ function otherCard() {
 // Every part of the app and where it lives, so nothing has to be searched for.
 const WHERE = [
   ['Every day', [['What is left for today', () => go('today')], ['Write down what you spent, today or earlier', () => go('today', 'write')], ['Shared with friends', friendsCard], ['The next thing to do', () => go('today', 'next')], ['Money in, a refund, an emergency, lost income', otherCard], ['The month as a stamp card', () => go('today', 'stamps')], ['The seven habits', () => go('today', 'habits')]]],
-  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['In the bank, and if it lasts', () => go('ledger', 'bank')], ['Type my bank balance', () => bankCard()], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
+  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['In the bank, and if it lasts', () => go('ledger', 'bank')], ['Type my bank balance', () => bankCard()], ['Move money to or from savings', () => overCard()], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
   ['Debt', [['What you owe', () => go('ledger', 'debts')], ['What each payment does', () => go('ledger', 'each')], ['Change or remove a debt', () => go('ledger', 'each')], ['Every payment to the last one', () => go('ledger', 'years')], ['Four Japanese ways to be done sooner', () => go('ledger', 'sooner')], ['Before you send extra', () => go('ledger', 'rules')]]],
   ['Credit score', [['Where it stands', () => go('ledger', 'credit')], ['The plan to lift it', () => go('ledger', 'plan')], ['Your cards', () => go('ledger', 'cards')], ['What else can help', () => go('ledger', 'also')]]],
   ['Car', [['Gas, oil, brakes: each on its own', () => go('ledger', 'car')], ['What it needs next', () => go('ledger', 'service')], ['How much gas it uses', () => go('ledger', 'fuel')], ['Write a car cost', () => carCard()]]],

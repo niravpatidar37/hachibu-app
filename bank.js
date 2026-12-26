@@ -2,32 +2,56 @@
 'use strict';
 
 function bankPart(L) {
-  const b = C.bankNow(L, App.today), x = b && C.bankAhead(L, App.today), old = b && b.now === null;
-  const savings = h('ul', { class: 'rows', style: 'margin-top:12px' }, h('li', null, h('button', { type: 'button', class: 'row', onclick: () => bankCard() }, h('span', null, 'Savings account', CHANGE()), cash(C.savings(L)))));
-  if (!b || old) return partAt('bank', 'In the bank', h('p', { class: 'sub' }, old ? `The balance from ${fullDay(b.on)} no longer says much: the ledger stayed closed for a whole month since.` : 'Copy what your account shows, once. From there it goes along with what you write, your pay and your bills, and you see if it lasts until the next payday.'),
-    savings, h('div', { class: 'line', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'go', onclick: () => bankCard() }, old ? 'Type my balance' : 'Add my balance')));
-  const on = b.on === App.today ? 'today' : `on ${shortDay(b.on)}`, card = L.debts.filter((d) => L.bank.at(-1).cards[d.id] > 0).map(called), pay = C.duePaydays(L, App.today).find((c) => c.date > b.on || (c.date === b.on && L.bank.at(-1).wait.includes('pay')));
+  const b = C.bankNow(L, App.today), x = b && C.bankAhead(L, App.today), old = b && b.now === null, have = C.savings(L), tap = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text);
+  const savings = h('ul', { class: 'rows', style: 'margin-top:12px' }, h('li', null, h('button', { type: 'button', class: 'row', onclick: () => bankCard() },
+    h('span', null, 'Savings account', CHANGE(), x && x.savings !== have && h('span', { class: 'sub small', style: 'display:block' }, `${cashText(x.savings)} by ${shortDay(x.to)}, with what goes into it`)), cash(have))));
+  if (!b || old) return partAt('bank', 'In the bank', h('p', { class: 'sub' }, old ? `The balance from ${fullDay(b.on)} no longer says much: nothing was written here for a whole month since, so what you spent is missing. Pay and bills start again from the balance you type now.` : 'Copy what your account shows, once. From there your pay goes in on payday, rent and other bills come off on their days, and what you write comes off right away.'),
+    savings, h('div', { class: 'line', style: 'margin-top:14px' }, tap('go', old ? 'Type my balance' : 'Add my balance', () => bankCard())));
+  const on = b.on === App.today ? 'today' : `on ${shortDay(b.on)}`, card = L.debts.filter((d) => L.bank.at(-1).cards[d.id] > 0).map(called), pay = C.duePaydays(L, App.today)[0], ask = pay && pay.move > 0 && paydayAsk(L, pay);
   return partAt('bank', 'In the bank', h('span', { class: 'figure' }, cash(b.now)),
-    h('p', { class: 'sub' }, b.moves.length ? `You typed ${cashText(b.said)} ${on}. The rest follows from what is written here.` : `Typed ${on}. From here it goes along with what you write.`, C.daysBetween(b.on, App.today) > 21 && ' That is a while ago, so have a look at the bank again.'),
+    h('p', { class: 'sub' }, b.moves.length ? `You typed ${cashText(b.said)} ${on}. Pay, bills and what you wrote since then are in it.` : `Typed ${on}. Pay goes in on payday and bills come off on their days, by themselves. What you write comes off right away.`, C.daysBetween(b.on, App.today) > 21 && ' That is a while ago, so have a look at the bank again.'),
+    ask && h('div', { class: 'inset stack', style: 'margin:14px 0' }, h('p', null, h('b', null, ask.title), '. ', ask.text), h('div', { class: 'line' }, ask.buttons)),
     gapPart(b),
     b.cards > 0 && h('p', null, cash(b.cards), ` of it goes to ${card.join(' and ') || 'a card'}, for what you bought with it.`),
-    pay && h('p', null, `Your pay from ${day(pay.date)} joins once you stamp it. `, h('button', { type: 'button', class: 'quiet', onclick: () => go('today', 'next') }, 'Go to it')),
-    x && lastsPart(L, x),
+    x && lastsPart(L, x, ask),
+    b.moves.length > 0 && h('div', { style: 'margin:14px 0' }, panel('since', `In and out since ${shortDay(b.on)}`, h('ul', { class: 'rows' }, row(['Typed', h('span', { class: 'tag' }, shortDay(b.on))], cash(b.said)),
+      b.moves.map((e) => flow(e, e.date === App.today ? 'today' : shortDay(e.date), e.kind === 'saved' && 'added to your savings account')), row('In it now', cash(b.now), 'sum')))),
     L.lean && h('p', { class: 'sub' }, 'What comes in during lean months isn’t counted here, so type the balance again when it lands.'),
-    savings, h('div', { class: 'line', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'alt', onclick: () => bankCard() }, 'Update the balance')));
+    savings, h('div', { class: 'line', style: 'margin-top:14px' }, tap('alt', 'Update the balance', () => bankCard()), tap('alt', 'Move money', overCard)));
 }
+// One line of a statement: what went in or out, and what is left after it.
+const flow = (e, tag, more) => h('li', null, h('span', null, h('span', { class: 'hand' }, e.name), tag && h('span', { class: 'tag' }, tag), more && h('span', { class: 'sub small', style: 'display:block' }, more)),
+  h('span', { style: 'flex:none;text-align:end' }, e.amount > 0 && '+', cash(e.amount), h('span', { style: 'display:block' }, h('span', { class: e.left < 0 ? 'mark small' : 'sub small' }, `= ${cashText(e.left)}`))));
 
 // ---------- does it last? ----------
-function lastsPart(L, x) {
+function lastsPart(L, x, ask) { // `ask`: the pay that is in has its own advice, right above
   const at = (d) => (d === App.today ? 'today' : `around ${shortDay(d)}`), last = C.periodOf(App.today).end, short = Math.ceil(-x.low.amount), have = C.savings(L);
   const pace = `about ${cashText(round(x.day))} a day${x.low.date > last && round(x.day) !== round(x.nextDay) ? ` until ${shortDay(last)} and ${cashText(round(x.nextDay))} after that` : ''}`;
-  const said = (e) => (e.kind === 'card' ? 'when it is paid' : e.kind === 'yearly' ? `in ${inMonth(e.date.slice(0, 7))}` : e.date === App.today ? 'today' : shortDay(e.date));
-  return [x.out ? h('p', null, h('span', { class: 'mark' }, `It runs short ${at(x.out)}.`), ` ${x.low.date === App.today ? 'About' : `By ${shortDay(x.low.date)} about`} ${cashText(short)} is missing, with ${pace} for everyday things. Spend less until then, ask to pay a bill after payday, or ${have >= short ? `cover it from your savings of ${cashText(round(have))}` : 'move something over in time'}.`)
-    : h('p', null, x.events.some((e) => e.kind === 'pay' && e.date === App.today) ? 'With that pay in it, its lowest point is about ' : 'Its lowest point is about ', h('span', { class: 'mark' }, cash(round(x.low.amount))), `, ${at(x.low.date)}. That is with ${pace} for everyday things.`),
+  const tag = (e) => (e.kind === 'card' ? 'when it is paid' : e.kind === 'yearly' ? `in ${inMonth(e.date.slice(0, 7))}` : e.kind === 'spend' ? null : e.date === App.today ? 'today' : shortDay(e.date));
+  const ways = [x.hold > 0 && !ask && `leave the ${cashText(x.hold)} for savings in it for now`, 'spend less until then', 'ask to pay a bill after payday'].filter(Boolean);
+  return [x.out ? h('p', null, h('span', { class: 'mark' }, `It runs short ${at(x.out)}.`), ` ${x.low.date === App.today ? 'About' : `By ${shortDay(x.low.date)} about`} ${cashText(short)} is missing, with ${pace} for everyday things. ${cap(ways.join(', '))}, or ${have >= short ? `cover it from your savings of ${cashText(round(have))}` : 'move something over in time'}.`)
+    : h('p', null, 'Its lowest point is about ', h('span', { class: 'mark' }, cash(round(x.low.amount))), `, ${at(x.low.date)}. That is with ${pace} for everyday things.`),
   h('div', { style: 'margin:14px 0' }, panel('ahead', `In and out until ${shortDay(x.to)}`, h('ul', { class: 'rows' }, row('In it now', cash(x.now)),
-    x.events.map((e) => row([h('span', { class: 'hand' }, e.name), h('span', { class: 'tag' }, said(e))], e.amount > 0 ? h('span', null, '+', cash(e.amount)) : cash(e.amount))),
-    row(['Everyday things', h('span', { class: 'tag' }, count(C.daysBetween(App.today, x.to) + 1, 'day'))], cash(-x.spend)), row(`On ${shortDay(x.to)}, about`, cash(round(x.end)), 'sum')))),
+    x.steps.map((e) => flow(e, tag(e), e.kind === 'saved' ? `Savings account: ${cashText(e.saved)}` : e.kind === 'spend' && `${count(e.days, 'day')}, to ${shortDay(e.date)}`)), row(`On ${shortDay(x.to)}, about`, cash(round(x.end)), 'sum')))),
   x.missing > 0 && h('p', { class: 'sub small' }, `${x.missing === 1 ? 'One bill has' : `${x.missing} bills have`} no day yet, so ${x.missing === 1 ? 'it counts' : 'they count'} on the 1st. `, h('button', { type: 'button', class: 'quiet', onclick: daysCard }, x.missing === 1 ? 'Set the day' : 'Set the days'))];
+}
+
+// ---------- from the one account to the other ----------
+function overCard() {
+  const have = C.savings(App.state()), due = C.duePaydays(App.state(), App.today)[0], n = moneyBox(due ? due.move : 0), said = h('small', { class: 'oops', role: 'alert' }), box = field('How much', n);
+  const mine = h('input', { type: 'checkbox', checked: true }), fromPay = due && due.move > 0 && tickLine(mine, `It is the part of my pay from ${day(due.on)} that goes to savings`);
+  let way = 'into';
+  box.append(said);
+  openCard('Move money between your accounts', form(() => {
+    const a = n.read(), over = way === 'out' && a > have;
+    n.input.classList.toggle('bad', a === null || over);
+    said.textContent = over ? `There is ${cashText(have)} in your savings.` : '';
+    if (a === null || over) return;
+    closeCard();
+    if (way === 'into' && fromPay && mine.checked) stampPay(due, due.came, a);
+    else change((X) => C.moveOver(X, way === 'into' ? a : -a, App.today), way === 'into' ? `${cashText(a)} went into your savings account.` : `${cashText(a)} went back to your everyday account.`);
+  }, h('p', { class: 'sub' }, 'Move it in your bank’s app, then write it here. It leaves one account and arrives in the other. It isn’t spending, so what is left for today stays the same.'),
+  have > 0 && choices([['into', 'Into savings'], ['out', 'Out of savings']], way, (v) => { way = v; said.textContent = ''; if (fromPay) fromPay.hidden = v === 'out'; }, 'Which way'), box, fromPay, h('button', { class: 'go' }, 'I moved it')));
 }
 
 // ---------- typing what the bank shows ----------
@@ -35,7 +59,7 @@ function bankCard() {
   const L = App.state(), b = C.bankNow(L, App.today), oops = h('p', { class: 'oops', role: 'alert' });
   const n = moneyBox(0, { oninput: () => { oops.textContent = ''; } }), below = h('input', { type: 'checkbox' }), saved = moneyBox(Math.max(0, C.savings(L)), { placeholder: '0' }), was = saved.input.value;
   const cards = L.debts.filter((d) => d.limit && d.full).map((d) => ({ d, had: C.owed(d, App.today), box: moneyBox(C.owed(d, App.today), { placeholder: '0' }) }));
-  const today = C.bankToday(L, App.today).map((x) => ({ x, box: h('input', { type: 'checkbox', checked: true }) }));
+  const asks = C.bankToday(L, App.today).map((x) => ({ x, box: h('input', { type: 'checkbox', checked: x.in }) })), keys = (early, on) => asks.filter((y) => y.x.early === early && y.box.checked === on).map((y) => y.x.key);
   const save = () => {
     const a = C.parseBalance(n.input.value), moved = saved.input.value !== was, only = moved && !n.input.value.trim(), kept = saved.read(true), owe = cards.map((c) => c.box.read(true));
     n.input.classList.toggle('bad', a === null && !only);
@@ -43,30 +67,32 @@ function bankCard() {
     if (kept === null || owe.includes(null)) return;
     const write = (X) => {
       cards.forEach((c, i) => { if (owe[i] !== c.had) C.cardBalance(X, c.d.id, owe[i], App.today); });
-      if (moved) C.readSavings(X, kept);
-      return only ? null : C.readBank(X, below.checked ? -Math.abs(a) : a, App.today, today.filter((y) => !y.box.checked).map((y) => y.x.key));
+      if (only) return C.readSavings(X, kept);
+      return C.readBank(X, below.checked ? -Math.abs(a) : a, App.today, keys(false, false), keys(true, true), moved ? kept : undefined);
     };
-    const off = write(structuredClone(L));
+    const X = structuredClone(L), off = write(X), over = !only && X.savings.length > L.savings.length && X.savings.at(-1);
     closeCard();
-    change(write, only ? 'Savings corrected.' : off === null ? 'Written. It goes along from here.' : Math.abs(off) < 1 ? 'It matches what you wrote down. Nothing is missing.' : 'Written.');
+    change(write, only ? 'Savings corrected.' : over ? `${cashText(over.amount)} went ${over.kind === 'moved' ? 'into' : 'out of'} your savings account. Nothing is missing.` : off === null ? 'Written. It goes along from here.' : Math.abs(off) < 1 ? 'It matches what you wrote down. Nothing is missing.' : 'Written.');
     go('ledger', 'bank');
   };
   openCard('What your bank shows', form(save, h('p', { class: 'sub' }, 'Write down what you spent today first. What you write after this comes off the balance.'),
     field('Everyday account', n, b && b.now !== null ? `By what is written here it should be about ${cashText(b.now)}.` : 'Where your pay comes in and your bills go out.'), tickLine(below, 'It is overdrawn, so below zero'),
-    today.length > 0 && h('div', null, h('p', { class: 'sub' }, 'Does it show this already?'), today.map(({ x, box }) => tickLine(box, `${x.name}, ${cashText(Math.abs(x.amount))}, ${x.amount > 0 ? 'in' : 'out'} today`))),
+    asks.length > 0 && h('div', null, h('p', { class: 'sub' }, 'Does it show this already?'), asks.map(({ x, box }) => tickLine(box, `${x.name}, ${cashText(Math.abs(x.amount))}, ${x.on === App.today ? `${x.amount > 0 ? 'in' : 'out'} today` : `due ${day(x.on)}`}`))),
     cards.map(({ d, box }) => field(`On ${called(d)} right now`, box, 'You pay it in full, so that much of the balance is spoken for.')),
-    field('Savings account', saved, 'Each payday you stamp adds to it. Correct it here when the bank shows something else.'), oops,
+    field('Savings account', saved, 'What you move on payday is added by itself. Correct it here when the bank shows something else.'), oops,
     h('div', { class: 'line' }, h('button', { class: 'go' }, 'Save'), b && h('button', { type: 'button', class: 'quiet', onclick: () => { closeCard(); change((X) => { X.bank = []; }, 'The balance is gone. Your lines stay.'); } }, 'Remove the balance'))));
 }
 
 // ---------- when the bank says something else ----------
 function gapPart(b) {
   if (b.off === null || b.ok || Math.abs(b.off) < 1) return null;
-  const n = cashText(Math.abs(b.off)), less = b.off < 0;
+  const n = cashText(Math.abs(b.off)), less = b.off < 0, over = Math.abs(b.over) >= 1;
   return h('div', { class: 'inset stack', style: 'margin:14px 0', role: 'status' },
-    h('p', null, h('b', null, less ? `${n} less than what you wrote adds up to. ` : `${n} more than what you wrote adds up to. `), less ? 'Something isn’t written down, or you took out cash.' : 'Something went on a card, money came in, or savings you stamped are still in it.',
+    h('p', null, h('b', null, less ? `${n} less than what you wrote adds up to. ` : `${n} more than what you wrote adds up to. `), less ? 'Something isn’t written down, or you took out cash.' : 'Something went on a card, money came in, or a bill or a move to savings hasn’t gone through yet.',
+      over && ` Your savings account ${less ? 'gained' : 'lost'} ${cashText(Math.abs(b.over))} since then.`,
       less && b.paid > 0 && ` You also paid ${cashText(b.paid)} on a card for things you wrote earlier. If you bought them before the last balance, that is it, and nothing is missing.`),
-    h('div', { class: 'line' }, less ? h('button', { type: 'button', class: 'go', onclick: () => gapCard(b) }, 'Write what it was') : h('button', { type: 'button', class: 'alt', onclick: () => moneyInCard({ on: b.on, n: b.off }) }, 'Money came in'),
+    h('div', { class: 'line' }, over && h('button', { type: 'button', class: 'go', onclick: () => change((X) => C.wentOver(X, App.today), `${cashText(Math.abs(b.over))} went ${less ? 'into' : 'out of'} your savings account.`) }, less ? 'It went to savings' : 'It came from savings'),
+      less ? h('button', { type: 'button', class: over ? 'alt' : 'go', onclick: () => gapCard(b) }, 'Write what it was') : h('button', { type: 'button', class: 'alt', onclick: () => moneyInCard({ on: b.on, n: b.off }) }, 'Money came in'),
       h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => { X.bank.at(-1).ok = true; }) }, 'Leave it')));
 }
 function gapCard(b) {
