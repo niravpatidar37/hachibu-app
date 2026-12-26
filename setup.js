@@ -205,10 +205,7 @@ async function download() {
   App.picking = false;
   saved();
 }
-function copyPicker() {
-  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onclick: () => { App.picking = true; }, oncancel: () => { App.picking = false; }, onchange: () => { App.picking = false; if (file.files[0]) restore(file.files[0]); file.value = ''; } });
-  return file;
-}
+const copyPicker = () => filePicker('.json,application/json', restore);
 const swap = (L, doc) => { for (const k of Object.keys(L)) delete L[k]; Object.assign(L, doc); };
 async function restore(f) {
   let doc = null;

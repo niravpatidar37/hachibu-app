@@ -28,13 +28,13 @@ function lastsPart(L, x) {
   const at = (d) => (d === App.today ? 'today' : `around ${shortDay(d)}`), last = C.periodOf(App.today).end, short = Math.ceil(-x.low.amount), have = C.savings(L), s = x.lasts;
   const pace = `about ${cashText(round(x.day))} a day${x.low.date > last && round(x.day) !== round(x.nextDay) ? ` until ${shortDay(last)} and ${cashText(round(x.nextDay))} after that` : ''}`;
   const tag = (e) => (e.kind === 'card' ? 'when it is paid' : e.kind === 'yearly' ? `in ${inMonth(e.date.slice(0, 7))}` : e.kind === 'spend' ? null : e.date === App.today ? 'today' : shortDay(e.date));
-  const more = (e) => (e.kind === 'spend' ? `${count(e.days, 'day')}, to ${shortDay(e.date)}` : e.kind !== 'saved' ? null : !e.amount ? `The plan is ${cashText(e.plan)}, but the account needs it until the next pay`
+  const more = (e) => (e.kind === 'spend' ? `A guess: about ${cashText(round(-e.amount / e.days))} a day for ${count(e.days, 'day')}, to ${shortDay(e.date)}` : e.kind !== 'saved' ? null : !e.amount ? `The plan is ${cashText(e.plan)}, but the account needs it until the next pay`
     : `Savings account: ${cashText(e.saved)}${-e.amount < e.plan ? `. The plan is ${cashText(e.plan)}, but the account needs the rest` : ''}`);
   const until = s && (s.until ? `your pay on ${shortDay(s.until)}` : shortDay(x.to)), enough = s && Math.floor(s.day);
-  return [s ? h('p', null, h('span', { class: 'mark' }, `It runs short ${at(x.out)}.`), ` ${x.low.date === App.today ? 'About' : `By ${shortDay(x.low.date)} about`} ${cashText(short)} is missing${x.hold > 0 ? `, even when the ${cashText(x.hold)} for savings stays in it` : ''}. That is with ${pace} for everyday things. `,
+  return [s ? h('p', null, h('span', { class: 'mark' }, `It runs short ${at(x.out)}.`), ` ${x.low.date === App.today ? 'About' : `By ${shortDay(x.low.date)} about`} ${cashText(short)} is missing${x.hold > 0 ? `, even when the ${cashText(x.hold)} for savings stays in it` : ''}. That counts on ${pace} for food, gas, shopping and so on. `,
       enough > 0 ? h('b', null, `${s.from > App.today ? `From ${shortDay(s.from)}, about` : 'About'} ${cashText(enough)} a day would last until ${until}.`) : `The bills alone take more than there is before ${until}.`,
       ` You can also ask to pay a bill after payday, or ${have >= short ? `cover it from your savings of ${cashText(round(have))}` : 'move something over in time'}.`)
-    : h('p', null, 'Its lowest point is about ', h('span', { class: 'mark' }, cash(round(x.low.amount))), `, ${at(x.low.date)}. That is with ${pace} for everyday things${x.hold > 0 ? `, and with ${cashText(x.hold)} of the money for savings left in it` : ''}.`),
+    : h('p', null, 'Its lowest point is about ', h('span', { class: 'mark' }, cash(round(x.low.amount))), `, ${at(x.low.date)}. That counts on ${pace} for food, gas, shopping and so on${x.hold > 0 ? `, and with ${cashText(x.hold)} of the money for savings left in it` : ''}.`),
   h('div', { style: 'margin:14px 0' }, panel('ahead', `In and out until ${shortDay(x.to)}`, h('ul', { class: 'rows' }, row('In it now', cash(x.now)),
     x.steps.map((e) => flow(e, tag(e), more(e))), row(`On ${shortDay(x.to)}, about`, cash(round(x.end)), 'sum')))),
   x.missing > 0 && h('p', { class: 'sub small' }, `${x.missing === 1 ? 'One bill has' : `${x.missing} bills have`} no day yet, so ${x.missing === 1 ? 'it counts' : 'they count'} on the 1st. `, h('button', { type: 'button', class: 'quiet', onclick: daysCard }, x.missing === 1 ? 'Set the day' : 'Set the days'))];
@@ -72,7 +72,9 @@ function bankCard() {
     const write = (X) => {
       cards.forEach((c, i) => { if (owe[i] !== c.had) C.cardBalance(X, c.d.id, owe[i], App.today); });
       if (only) return C.readSavings(X, kept);
-      return C.readBank(X, below.checked ? -Math.abs(a) : a, App.today, keys(false, false), keys(true, true), moved ? kept : undefined);
+      const missed = C.readBank(X, below.checked ? -Math.abs(a) : a, App.today, keys(false, false), keys(true, true), moved ? kept : undefined);
+      X.bank.at(-1).at = new Date().toTimeString().slice(0, 5); // Apple Pay says when a payment was, so it is known whether this had it already
+      return missed;
     };
     const X = structuredClone(L), off = write(X), over = !only && X.savings.length > L.savings.length && X.savings.at(-1);
     closeCard();
@@ -92,11 +94,12 @@ function gapPart(b) {
   if (b.off === null || b.ok || Math.abs(b.off) < 1) return null;
   const n = cashText(Math.abs(b.off)), less = b.off < 0, over = Math.abs(b.over) >= 1;
   return h('div', { class: 'inset stack', style: 'margin:14px 0', role: 'status' },
-    h('p', null, h('b', null, less ? `${n} less than what you wrote adds up to. ` : `${n} more than what you wrote adds up to. `), less ? 'Something isn’t written down, or you took out cash.' : 'Something went on a card, money came in, or a bill or a move to savings hasn’t gone through yet.',
+    h('p', null, h('b', null, less ? `${n} less than what you wrote adds up to. ` : `${n} more than what you wrote adds up to. `), less ? `Something isn’t written down${App.state().taps.last ? ', maybe a payment with Apple Pay you didn’t bring in yet' : ''}, or you took out cash.` : 'Something went on a card, money came in, or a bill or a move to savings hasn’t gone through yet.',
       over && ` Your savings account ${less ? 'gained' : 'lost'} ${cashText(Math.abs(b.over))} since then.`,
       less && b.paid > 0 && ` You also paid ${cashText(b.paid)} on a card for things you wrote earlier. If you bought them before the last balance, that is it, and nothing is missing.`),
     h('div', { class: 'line' }, over && h('button', { type: 'button', class: 'go', onclick: () => change((X) => C.wentOver(X, App.today), `${cashText(Math.abs(b.over))} went ${less ? 'into' : 'out of'} your savings account.`) }, less ? 'It went to savings' : 'It came from savings'),
       less ? h('button', { type: 'button', class: over ? 'alt' : 'go', onclick: () => gapCard(b) }, 'Write what it was') : h('button', { type: 'button', class: 'alt', onclick: () => moneyInCard({ on: b.on, n: b.off }) }, 'Money came in'),
+      less && App.state().taps.last && h('button', { type: 'button', class: 'alt', onclick: tapsCard }, 'Bring in Apple Pay'),
       h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => { X.bank.at(-1).ok = true; }) }, 'Leave it')));
 }
 function gapCard(b) {

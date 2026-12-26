@@ -78,26 +78,31 @@ function billsPart(L) {
   const paid = loans.map((b) => line(b, cash(b.amount), () => go('ledger', 'debts'), h('span', { class: 'tag' }, 'this month')));
   const all = [...mine, ...last, ...paid], total = C.sum([...L.bills, ...ending, ...loans], (b) => b.amount), subs = C.sum(over.filter((b) => b.kind === 'sub'), (b) => b.amount);
   return partAt('bills', 'Bills every month', all.length ? [h('p', { class: 'sub small' }, 'Tap one to change it, or when it’s cancelled.'), h('ul', { class: 'rows' }, all, row(loans.length || ending.length || L.bills.some((b) => b.next) ? 'This month' : 'A month', cash(total), 'sum'))] : h('p', { class: 'sub' }, 'No bills yet.'),
-    h('button', { type: 'button', class: 'alt', style: 'margin-top:12px', onclick: () => billCard(null) }, 'Add a bill'),
+    carAskPart(L, true), h('button', { type: 'button', class: 'alt', style: 'margin-top:12px', onclick: () => billCard(null) }, 'Add a bill'),
     over.length > 0 && h('div', { style: 'margin-top:16px' }, panel('ended', ['Cancelled or ended', h('span', { class: 'tag' }, over.length)], h('ul', { class: 'rows' }, over.map((b) => line(b, cash(b.amount), () => endedCard(b), h('span', { class: 'tag' }, `after ${monthName(b.last, { month: 'short', year: 'numeric' })}`)))),
       subs > 0 && h('p', { class: 'sub small' }, 'Without the subscriptions you cancelled, ', h('span', { class: 'mark' }, cash(subs * 12)), ' a year stays with you.'))));
 }
+// `typed` fills in a new one: what was written elsewhere, for the car or not, and the `line` it was written as.
 function billCard(b, typed = {}) {
   const now = App.today.slice(0, 7), next = C.shiftPeriod(now, 1).key, later = b && b.next, fresh = !b || !b.amount;
-  const name = h('input', { type: 'text', maxlength: 40, value: b ? b.name : typed.name || '' }), n = moneyBox(b ? b.amount || later.amount : typed.amount || 0, { oninput: () => show() });
+  const was = b ? C.isCar(b) : !!typed.car, car = h('input', { type: 'checkbox', checked: was, onchange: () => { car.told = true; } }), about = (text) => typed.car || (b && C.covers(b) ? 'insurance' : C.carKind(text) || (/insur/i.test(text) ? 'insurance' : 'other')), byName = () => C.isCar({ name: name.value, car: b ? b.car : undefined });
+  const name = h('input', { type: 'text', maxlength: 40, value: b ? b.name : typed.name || '', oninput: () => { if (!car.told) car.checked = was || byName(); fit(); } }), n = moneyBox(b ? b.amount || later.amount : typed.amount || 0, { oninput: () => show() });
+  const tick = tickLine(car, 'It’s for the car, so it shows there too'), fit = () => { const L = App.state(), text = name.value.trim(); tick.hidden = !was && !(text && !(b && b.kind === 'sub') && C.hasCar(L) && (/insur/i.test(text) || [null, 'car'].includes(C.guessCat(text, L)))); }; // not for rent or a phone
+  fit();
   let kind = b && b.kind === 'sub' ? (b.used === false ? 'idle' : 'sub') : 'bill';
   const from = choices([[now, 'This month'], [next, `From ${inMonth(next)}`]], b && !b.amount ? later.from : now, null, 'Since when'), since = h('div', { class: 'field' }, h('span', null, fresh ? 'When it is paid first' : 'The new amount starts'), from);
   const same = () => !fresh && C.parseAmount(n.input.value) === b.amount, show = () => { since.hidden = same(); };
   const kinds = choices([['bill', 'A bill'], ['sub', 'A subscription I use'], ['idle', 'A subscription I don’t use']], kind, (x) => { kind = x; end.textContent = kind === 'bill' ? 'It has ended' : 'I cancelled it'; }, 'Kind of bill');
-  const end = h('button', { type: 'button', class: 'alt', onclick: () => endCard(b) }, kind === 'bill' ? 'It has ended' : 'I cancelled it'), out = dayPick(b && b.day);
+  const end = h('button', { type: 'button', class: 'alt', onclick: () => endCard(b) }, kind === 'bill' ? 'It has ended' : 'I cancelled it'), out = dayPick(b ? b.day : typed.day);
   show();
   openCard(b ? b.name : 'Add a bill', [later && !fresh && h('p', null, `From ${inMonth(later.from)} it is `, cash(later.amount), '. ', h('button', { type: 'button', class: 'quiet', onclick: () => { closeCard(); change((L) => C.changeBill(L, b.id, { amount: b.amount, from: now }, App.today), `${b.name} stays at ${cashText(b.amount)}.`); } }, 'Leave it as it is')), form(() => {
     const a = n.read(), start = from.value;
     if (a === null) return;
     closeCard();
-    const text = { name: name.value.trim() || 'Bill', kind: kind === 'bill' ? 'bill' : 'sub', used: kind !== 'idle', day: Number(out.value) || null };
-    change((L) => C.changeBill(L, b && b.id, same() ? text : { ...text, amount: a, from: start }, App.today), start > now && !same() ? `${text.name}: ${cashText(a)} from ${inMonth(start)}.` : b ? 'Bill changed.' : 'Bill added.');
-  }, field('Name', name), field('Amount a month', n, kind === 'bill' && 'Hydro and heating climb in winter. Put in what you expect this month.'), since, kinds, field('The day it goes out', out, 'So the balance in the bank knows when.'),
+    const text = { name: name.value.trim() || 'Bill', kind: kind === 'bill' ? 'bill' : 'sub', used: kind !== 'idle', day: Number(out.value) || null, ...(typed.car || car.checked !== byName() ? { car: car.checked ? about(name.value) : false } : {}) };
+    change((L) => (typed.line ? C.lineToBill(L, typed.line.id, { ...text, amount: a, from: start }, App.today) : C.changeBill(L, b && b.id, same() ? text : { ...text, amount: a, from: start }, App.today)), start > now && !same() ? `${text.name}: ${cashText(a)} from ${inMonth(start)}.` : b ? 'Bill changed.' : typed.car ? `${text.name}, ${cashText(a)} a month, is in your bills now.` : 'Bill added.');
+  }, field('Name', name), field('Amount a month', n, kind === 'bill' && !was && 'Hydro and heating climb in winter. Put in what you expect this month.'), since, kinds, field('The day it goes out', out, 'So the balance in the bank knows when.'), tick,
+    typed.line && typed.line.date.slice(0, 7) === now && h('p', { class: 'sub small' }, `The ${cashText(typed.line.amount)} from ${shortDay(typed.line.date)} becomes this month’s payment, so it counts once.`),
     h('div', { class: 'line' }, h('button', { class: 'go' }, 'Save'), b && end, b && h('button', { type: 'button', class: 'quiet', onclick: () => { closeCard(); change((L) => { L.bills = L.bills.filter((x) => x.id !== b.id); }, `${b.name} removed.`); } }, 'Remove it')))]);
 }
 // Cancelling is done with the company. Here it only has to be known which month pays for it last.

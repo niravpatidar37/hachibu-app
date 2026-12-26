@@ -127,6 +127,11 @@ const form = (submit, ...kids) => h('form', { novalidate: true, onsubmit: (e) =>
 const tickLine = (input, text) => h('label', { class: 'tick' }, input, text);
 // A big row to tap: what happened, and in small what it does.
 const cardRow = (title, text, f, right) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, title), h('br'), h('span', { class: 'sub small' }, text)), right));
+// A file field out of sight, for a button to click. While a file is being picked, the app doesn't lock.
+function filePicker(accept, use) {
+  const file = h('input', { type: 'file', accept, hidden: true, onclick: () => { App.picking = true; }, oncancel: () => { App.picking = false; }, onchange: () => { App.picking = false; if (file.files[0]) use(file.files[0]); file.value = ''; } });
+  return file;
+}
 // The day something happened: today, or any day before it. `label` is left out where the place says enough.
 function dayBox(value, { label = 'When', onchange } = {}) {
   const said = h('small', { class: 'oops', role: 'alert' });

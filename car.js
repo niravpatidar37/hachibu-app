@@ -13,15 +13,34 @@ function carPage(L) {
 const movePart = (old) => part(`${count(old.length, 'older line')} ${old.length === 1 ? 'belongs' : 'belong'} here`, h('p', null, `${old.slice(0, 3).map((e) => e.note).join(', ')}${old.length > 3 ? ' and more' : ''}: written before the car had its own place. Moving them changes no totals.`),
   h('button', { type: 'button', class: 'go', style: 'margin-top:12px', onclick: () => change((L) => C.moveToCar(L), 'Moved to the car.') }, 'Move them here'));
 
+// ---------- what comes back ----------
+// Paid once a year: `write` puts the line down too, and the jar is for the next time.
+function yearlyInsurance(line, write) {
+  const X = structuredClone(App.state());
+  C.yearlyCar(X, line, App.today);
+  const y = X.yearly.at(-1), share = C.yearlyShare(X, y, App.today.slice(0, 7));
+  change((L) => { if (write) L.entries.push({ id: C.uid(), cat: 'car', once: true, ...line, note: line.note.trim() || 'Insurance' }); C.yearlyCar(L, line, App.today); }, `${write ? `${cashText(line.amount)} written. ` : ''}A jar puts ${cashText(share)} a month aside for ${monthName(y.due)}.`);
+}
+// The insurance that was written as a one-time cost, or a bill that may be for the car. `bills`: only what belongs there.
+function carAskPart(L, bills) {
+  const x = C.carAsk(L), b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text), box = (text, ...buttons) => h('div', { class: 'inset stack', style: 'margin:14px 0' }, h('p', null, text), h('div', { class: 'line' }, buttons));
+  if (!x || (bills && x.by === 'bill')) return null;
+  if (x.by === 'bill') return box(['Is your bill ', h('span', { class: 'hand' }, x.bill.name), ', ', cash(x.bill.amount), ' a month, for the car? Then it shows here too.'], b('go', 'Yes', () => change((X) => C.forCar(X, x.bill.id, true), `${x.bill.name} shows under Car now.`)), b('alt', 'No', () => change((X) => C.forCar(X, x.bill.id, false))));
+  const e = x.line, name = C.carBillName(L, 'insurance', e.note);
+  return box([h('span', { class: 'hand' }, name), ', ', cash(e.amount), ` on ${shortDay(e.date)}, is written as a one-time cost. Do you pay it every month?`], b('go', 'Yes, make it a bill', () => billCard(null, { name, amount: e.amount, day: Number(e.date.slice(8)), car: 'insurance', line: e })),
+    b('alt', 'I pay it once a year', () => yearlyInsurance(e)), b('quiet', 'Just this once', () => change((X) => C.justOnce(X), 'It stays a one-time cost.')));
+}
+
 // ---------- what it costs ----------
 function costPart(L, v) {
   const add = h('button', { type: 'button', class: 'go', onclick: () => carCard() }, 'Write a car cost');
-  if (!v.months.some((m) => m.total)) return partAt('car', 'What it costs', h('p', null, 'Write a tank of gas, an oil change or a repair, and each kind gets its own line here. A car loan and car insurance join by themselves.'), h('div', { class: 'line', style: 'margin-top:14px' }, add));
+  if (!v.months.some((m) => m.total)) return partAt('car', 'What it costs', h('p', null, 'Write a tank of gas, an oil change or a repair, and each kind gets its own line here. The car loan joins from your debts, and the insurance from your bills.'), carAskPart(L), h('div', { class: 'line', style: 'margin-top:14px' }, add));
   const long = v.months.slice(-12), year = (App.carSpan || (v.now.total ? 'month' : 'year')) === 'year' && long.length > 1, began = L.started.slice(0, 7), months = year ? long : [v.now], all = C.carTotals(L, months), top = Math.max(1, ...all.map((x) => x.total));
   const fact = (value, name) => h('div', null, h('b', null, value), h('small', null, name)), itself = ['loan', 'insurance'].filter((k) => months.some((m) => m.groups[k])); // these write themselves
   return partAt('car', 'What it costs',
     long.length > 1 && choices([['month', monthName(v.now.key, { month: 'long' })], ['year', long.length < 12 ? `Since ${monthName(long[0].key, { month: 'long' })}` : 'Last 12 months']], year ? 'year' : 'month', (x) => { App.carSpan = x; draw(); }, 'Which months'),
     h('span', { class: 'figure', style: 'margin-top:12px' }, cash(C.sum(months, (m) => m.total))),
+    carAskPart(L),
     h('ul', { class: 'rows' }, all.map((x) => h('li', null, h('button', { type: 'button', class: 'row kind', onclick: () => kindCard(x) }, h('span', { class: 'pair' }, h('span', null, x.name, goes(x) > 0 && h('span', { class: 'tag' }, count(goes(x), 'time'))), cash(x.total)), h('span', { class: 'bar' }, h('i', { class: FIXED.includes(x.id) ? 'fixed' : null, style: `width:${Math.max(1, x.total / top * 100)}%` })))))),
     year && long[0].key < began && itself.length > 0 && h('p', { class: 'sub small', style: 'margin-top:12px' }, `The ${itself.join(' and the ')} ${itself.length > 1 ? 'count' : 'counts'} from ${monthName(began, { month: 'long' })} on. The months before that only have what you wrote yourself.`),
     v.usual !== null ? h('div', { class: 'facts' }, fact(cashText(round(v.usual)), 'a usual month'), v.share !== null && fact(`${v.share}%`, 'of your pay'), v.perKm && fact(`${cents(v.perKm)}¢`, 'a kilometre, all in')) : h('p', { class: 'sub small', style: 'margin-top:12px' }, 'After the first full month you also see what a usual month costs.'),
@@ -85,16 +104,16 @@ function carForm(kind, known, was) {
   const n = moneyBox(0, { oninput: () => ask.look() }), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Esso, Mr. Lube, the garage', value: was ? was.note : '', oninput: () => { const k = C.carKind(note.value); if (k && !known && !told) { more.pick(k); show(); } ask.look(); } });
   const on = dayBox(was ? was.date : App.today, { onchange: () => { more.at(date.value || App.today); show(); ask.look(); } }), date = on.input;
   const more = carFields({ car: kind, date: date.value }, known), nField = field(known ? 'What it cost' : 'How much', n, known && 'Leave it empty if it cost nothing, or if you wrote it down already.'), noteField = field('Where, or what', note);
-  const from = choices([['month', 'From this month'], ['savings', 'From savings']], 'month', null, 'Where the money comes from'), another = h('button', { type: 'button', class: 'alt', onclick: () => write(true) }, 'Write it, and add another');
+  const from = choices([['month', 'From this month'], ['savings', 'From savings']], 'month', null, 'Where the money comes from'), another = h('button', { type: 'button', class: 'alt', onclick: () => write(true) }, 'Write it, and add another'), asked = {};
   const loan = h('p', { class: 'sub small' }, 'The payments on the loan are in already.');
   const show = () => { another.hidden = !!known || !(date.value < App.today); loan.hidden = !!known || !(C.carMonth(L, (date.value || App.today).slice(0, 7)).groups.loan > 0); from.hidden = date.value !== App.today || !more.kinds.value || C.carOf(L, more.kinds.value).group !== 'service'; };
-  const ask = countedAsk({}, () => ({ note: note.value, amount: C.parseAmount(n.input.value), date: date.value || App.today, car: more.kinds.value }), closeCard);
+  const ask = countedAsk(asked, () => ({ note: note.value, amount: C.parseAmount(n.input.value), date: date.value || App.today, car: more.kinds.value }), closeCard);
   more.kinds.addEventListener('click', () => { told = true; show(); ask.look(); }); show();
   function write(again) {
     const a = n.read(!!known), ok = on.read(), x = more.read(date.value || App.today, a || 0);
     if (a === null || !ok || !x) return;
     if (!ask.look()) { ask.show(); return; }
-    const line = { amount: a, note: note.value.trim() || name(x.car), cat: 'car', ...x }, saved = from.value === 'savings' && !from.hidden;
+    const line = { amount: a, note: note.value.trim() || name(x.car), cat: 'car', ...x, ...(asked.once ? { once: true } : {}) }, saved = from.value === 'savings' && !from.hidden;
     const said = a ? `${name(x.car)}: ${cashText(a)}${saved ? ' from savings' : ''}${ok < App.today ? ` for ${fullDay(ok)}` : ''}.` : `${name(x.car)} written in the service book.`;
     closeCard(); showSpan(ok);
     change((X) => { if (!a) C.serviceDone(X, x.car, { date: ok, km: x.km }); else if (saved) C.fromSavings(X, line, App.today); else X.entries.push({ id: C.uid(), date: ok, ...line }); }, !again && said);

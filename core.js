@@ -149,7 +149,7 @@
     return {
       v: 1, started: null,
       settings: { province: 'ON', pay: { every: '2weeks', amount: 0, date: null, days: [15, 31] }, livingBase: 0, savePct: 20, extra: 0, opening: 0, theme: 'auto', tint: 'blue', lockAfter: 2, open: false },
-      bills: [], ended: [], yearly: [], debts: [], months: {}, entries: [], friends: [], bank: [], quiet: [], skipTo: null, nextCopy: null,
+      bills: [], ended: [], yearly: [], debts: [], months: {}, entries: [], friends: [], bank: [], taps: { last: null }, quiet: [], skipTo: null, nextCopy: null,
       savings: [], extraIn: [], wants: [], sell: [], lean: null, leanPast: [],
       invest: { value: 0, notes: {}, tips: [], letter: null, falls: [] },
       craft: { name: '', goal: 60, log: {} },
@@ -285,7 +285,8 @@
 
   // A gas bill heats the home, unless the ledger knows a car and no such bill: then it is for the tank.
   const GAS_BILL = wholeWords('gas bills?'), HEATS = wholeWords('gas|enbridge|atco|fortis|fortisbc|heating');
-  const onlyTheCar = (L) => (L.debts.some(isCar) || L.bills.some(isCar) || L.entries.some((e) => e.cat === 'car')) && !L.bills.some((b) => HEATS.test(plain(b.name)));
+  const hasCar = (L) => L.debts.some(isCar) || L.bills.some((b) => isCar(b) || covers(b)) || L.entries.some((e) => e.cat === 'car');
+  const onlyTheCar = (L) => hasCar(L) && !L.bills.some((b) => HEATS.test(plain(b.name)));
 
   function guessCat(note, L) {
     const n = plain(note);
@@ -486,7 +487,7 @@
   const jar = (L, y, key) => jarBefore(L, y, shiftPeriod(key, 1).key);
 
   function addYearly(L, y, today) {
-    L.yearly.push({ id: uid(), name: y.name, amount: y.amount, due: y.due, every: y.every || 12, since: periodOf(today).key, carry: 0, paid: null });
+    L.yearly.push({ id: uid(), name: y.name, amount: y.amount, due: y.due, every: y.every || 12, since: periodOf(today).key, carry: 0, paid: null, ...(y.car ? { car: y.car } : {}) });
   }
   function changeYearly(L, id, { name, amount: n, due }, today) {
     Object.assign(L.yearly.find((x) => x.id === id), { name, amount: n, due });
@@ -506,7 +507,7 @@
     const key = ensureMonth(L, today).key;
     const inJar = jar(L, y, key);
     const undo = { due: y.due, since: y.since, carry: y.carry, paid: y.paid, entries: [] };
-    const kind = carKind(y.name), cat = kind ? { cat: 'car', car: kind } : { cat: 'unexpected' };
+    const kind = y.car || carKind(y.name), cat = kind ? { cat: 'car', car: kind } : { cat: 'unexpected' };
     const put = (n, extra) => { const e = { id: uid(), date: today, amount: n, ...cat, note: y.name, ...extra }; L.entries.push(e); undo.entries.push(e.id); };
     if (Math.min(paid, inJar) > 0) put(Math.min(paid, inJar), { src: 'jar' });
     if (paid > inJar) put(r2(paid - inJar), {});
@@ -1033,7 +1034,7 @@
     for (const b of (L.months[key] || BLANK).bills) {
       if (b.kind === 'yearly') continue; // a jar filling up is not a cost yet: it counts when the bill is paid
       const debt = b.kind === 'loan' && L.debts.find((d) => 'd:' + d.id === b.id);
-      if (isCar(debt || b)) add(b.kind === 'loan' || /payment|loan|lease|financ/i.test(b.name) ? 'loan' : /insur/i.test(b.name) ? 'insurance' : 'other', b.amount);
+      if (isCar(debt || b) || covers(b)) add(b.kind === 'loan' || /payment|loan|lease|financ/i.test(b.name) ? 'loan' : covers(b) ? 'insurance' : typeof b.car === 'string' ? b.car : 'other', b.amount);
     }
     const entries = L.entries.filter((e) => e.cat === 'car').filter(within(p.start, p.end));
     for (const e of entries) add(carOf(L, e.car).id, e.amount);
@@ -1058,6 +1059,52 @@
     const usual = full.length ? Math.round(full.reduce((t, m) => t + cents(m.total), 0) / full.length) / 100 : null;
     const o = odometer(L, today), perKm = usual && o && o.perDay ? Math.round(usual / (o.perDay * 365.25 / 12) * 100) / 100 : null;
     return { now: months.at(-1), months, usual, share: usual !== null && pay ? Math.round(usual / pay * 100) : null, perKm };
+  }
+
+  // ---------- car costs that come back ----------
+  // Insurance comes back, so it belongs with the bills, where it counts by itself on its day. A bill says that it is for the
+  // car by its name, or by `car`, the kind of cost it is. One that only says insurance could be for the car, so that is asked.
+  const OTHER_COVER = wholeWords('tenants?|renters?|home|house|condo|contents|life|health|dental|travel|trip|pet|dog|cat|phone|device|disability|critical|illness|mortgage|title|business|liability');
+  const covers = (b) => b.car === 'insurance' || ((b.car === undefined || b.car === null) && (carKind(b.name) === 'insurance' || (isCar(b) && /insur/i.test(b.name))));
+  const mayCover = (b) => (b.car === undefined || b.car === null) && !covers(b) && /insur/i.test(b.name) && !OTHER_COVER.test(plain(b.name));
+  const coverLines = (L) => L.entries.filter((e) => e.cat === 'car' && e.car === 'insurance' && e.amount > 0 && !e.once && !e.src && !L.friends.some((x) => x.ref === e.id));
+  // What the ledger can't know by itself: whether that bill is for the car, or whether insurance that was written as a
+  // one-time cost comes back.
+  function carAsk(L) {
+    if (L.bills.some(covers)) return null;
+    const bill = hasCar(L) && L.bills.find(mayCover);
+    if (bill) return { by: 'bill', bill };
+    const line = L.yearly.some((y) => covers(y) || mayCover(y)) ? null : coverLines(L).sort(byDate).at(-1);
+    return line ? { by: 'line', line } : null;
+  }
+  const justOnce = (L) => { for (const e of coverLines(L)) e.once = true; };
+  function forCar(L, id, yes) {
+    for (const b of [...L.bills, ...Object.values(L.months).flatMap((m) => m.bills || [])]) if (b.id === id) b.car = yes ? 'insurance' : false;
+  }
+  // "Car insurance, Belair": with its kind in the name, so it is found again.
+  function carBillName(L, kind, note) {
+    const own = kind === 'insurance' ? 'Car insurance' : carOf(L, kind).name, said = String(note || '').trim();
+    return (!said || plain(said) === plain(carOf(L, kind).name) ? own : carKind(said) === kind || (kind === 'insurance' && /insur/i.test(said)) ? said : `${own}, ${said}`).slice(0, 40);
+  }
+  // A line that turns out to come back every month. The bill counts it from its first month on, so a line of this month
+  // makes way for it. If the bank's balance was typed that same day without the line, the bill isn't in it either.
+  function lineToBill(L, id, bill, today) {
+    const e = L.entries.find((x) => x.id === id), p = periodOf(today);
+    changeBill(L, null, bill, today);
+    justOnce(L);
+    if (bill.from > p.key || e.date.slice(0, 7) !== p.key) return;
+    const b = L.bills.at(-1), on = billDay(b, p);
+    for (const x of L.bank) if (x.date === on && e.date === on && !x.has.includes(id)) x.wait = [...(x.wait || []), `${b.id}@${on}`];
+    removeEntry(L, id);
+    ensureMonth(L, today);
+  }
+  // Paid once a year: that line stays, and a jar fills up until it is due again.
+  function yearlyCar(L, { date, amount: n, note, car }, today) {
+    let due = shiftPeriod(date.slice(0, 7), 12).key;
+    while (due < periodOf(today).key) due = shiftPeriod(due, 12).key;
+    addYearly(L, { name: carBillName(L, car, note), amount: n, due, car }, today);
+    justOnce(L);
+    ensureMonth(L, today);
   }
 
   // ---------- the odometer and the service book ----------
@@ -1146,8 +1193,13 @@
   const bare = (s) => plain(s).split(/[^a-z0-9]+/).filter((w) => w && !FILLER.includes(w)), holds = (all, some) => some.length > 0 && some.every((w) => all.includes(w));
   // The page of the line's own month decides: without one, nothing counted by itself then. And what was paid
   // on a card or a debt 'before' its balance was written down is in that balance already.
-  const counted = (L, note, paid, date, car) => claims(L, note, paid, date) || (car && car !== 'gas' ? claims(L, carOf(L, car).name, paid, date) : null); // a bill called gas heats the home
-  function claims(L, note, paid, date) {
+  function counted(L, note, paid, date, car) {
+    const cover = car === 'insurance' || carKind(note) === 'insurance', known = L.bills.some(covers), maybe = cover && !known && L.bills.find(mayCover);
+    if (maybe && L.months[date.slice(0, 7)]) return { by: 'maybe', id: maybe.id, name: maybe.name };
+    return claims(L, note, paid, date, cover) || (car && car !== 'gas' ? claims(L, carOf(L, car).name, paid, date, cover) : null) // a bill called gas heats the home
+      || (cover && !known && !maybe && !L.yearly.some((y) => covers(y) || mayCover(y)) ? { by: 'new', kind: 'insurance' } : null);
+  }
+  function claims(L, note, paid, date, cover) {
     const n = plain(note), words = bare(note), loan = A_LOAN.test(n), key = date.slice(0, 7), page = L.months[key], last = !Object.keys(L.months).some((k) => k > key);
     if (!words.length) return null;
     const friend = openFriends(L).find((x) => x.way === 'out' && x.date <= date && x.left === paid && (SENT.test(n) || holds(words, bare(x.who)))), back = friend ? { by: 'friend', id: friend.id, name: friend.who } : null;
@@ -1158,14 +1210,14 @@
     if (named) return found(kind(named), named);
     if (back) return back;
     const fits = (x) => { const own = bare(x.name), a = holds(words, own), b = holds(own, words); return !!paid && (a || b) && paid <= x.amount * 1.35 && ((a && b) || paid >= x.amount * 0.65); };
-    const bill = (last ? billsOf(L, key) : page.bills.filter((b) => b.kind !== 'loan' && b.kind !== 'yearly')).find((b) => A_LOAN.test(plain(b.name)) === loan && fits(b));
+    const bill = (last ? billsOf(L, key) : page.bills.filter((b) => b.kind !== 'loan' && b.kind !== 'yearly')).find((b) => A_LOAN.test(plain(b.name)) === loan && (!cover || covers(b)) && fits(b));
     if (bill) return found('bill', bill);
     const ours = CAR_NAME.test(n), other = words.some((w) => w !== 'loan' && !/^financ/.test(w));
     if (loan && (ours || !other)) {
       const far = (d) => Math.abs(d.pay.amount + d.plus - (paid || 0)), loans = open.filter((d) => d.pay && (!ours || isCar(d))).sort((a, b) => far(a) - far(b));
       if (loans.length) return found('loan', loans[0]);
     }
-    const card = A_CARD.test(n), cards = open.filter((d) => d.limit), jar = L.yearly.find(fits);
+    const card = A_CARD.test(n), cards = open.filter((d) => d.limit), jar = L.yearly.find((y) => (!cover || covers(y) || mayCover(y)) && fits(y));
     if (card && cards.length) return found(kind(cards[0]), cards[0]);
     if (jar) return found('jar', jar);
     return loan || card || A_LEASE.test(n) ? { by: 'new', kind: loan ? 'loan' : card ? 'card' : 'bill' } : null;
@@ -1349,7 +1401,7 @@
     const live = (until) => {
       let n = 0, days = 0;
       for (; from <= until; from = addDays(from, 1), days++) n = r2(n + daily(from));
-      if (n) steps.push({ date: until, kind: 'spend', name: 'Everyday things', amount: -n, left: (left = r2(left - n)), days });
+      if (n) steps.push({ date: until, kind: 'spend', name: 'Food, gas, shopping', amount: -n, left: (left = r2(left - n)), days });
     };
     for (const e of events) {
       if (e.kind === 'pay') live(addDays(e.date, -1));
@@ -1534,6 +1586,79 @@
     return { age, have, cashNow, living, aside, rent, homeAge, homeYear, months, q, saved, cushion, forHome, reach, debts, drag, gone, price, closing, down, cost, own, share, mine, extra, after, plan, free: freedom(plan), credit };
   }
 
+  // ---------- what Apple Pay wrote down ----------
+  // An automation on the iPhone adds a line to a text file for every tap: the day, the amount and the shop. Each part is
+  // known by what it looks like, so their order doesn't matter, and nothing is guessed: what isn't clear is left open.
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'], MONTH = `(${MONTHS.join('|')})[a-z]*\\.?`;
+  const CLOCK = '(?:(?:,? at|,|t)? *(\\d{1,2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?(?: ?([ap]\\.?m\\.?))?(?: ?(?:[ecmpan][sd]t|gmt|utc|z|[+-]\\d{2}:?\\d{2})(?![a-z]))?)?';
+  const DAYS = [[`${MONTH} (\\d{1,2}),? (\\d{4})`, 3, 1, 2], [`(\\d{1,2}) ${MONTH},? (\\d{4})`, 3, 2, 1], ['(\\d{4})-(\\d{2})-(\\d{2})', 1, 2, 3]].map(([re, ...at]) => [new RegExp(`(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,? )?${re}${CLOCK}`, 'i'), at]);
+  const OUR_MONEY = ['', '$', 'CA$', 'C$', 'CAD', 'CAD$', '$CAD'];
+  const OTHER_MONEY = /^(?:(?:US|MX|AU?|NZ|HK|SG?|R|NT)\$|\$(?:US|MX)|[€£₹¥₩₱฿₫₺₽]|USD|EUR|GBP|INR|JPY|CNY|MXN|AUD|NZD|CHF|HKD|SGD|KRW|AED|SEK|NOK|DKK|ISK|PLN|CZK|HUF|TRY|THB|PHP|VND|BRL|ZAR|DOP|CUP|JMD)$/;
+  // The first day in a text and where it stands. `date` is null for one that doesn't exist, like February 31.
+  function findDay(s) {
+    const [m, [y, mm, d]] = DAYS.map(([re, at]) => [re.exec(s), at]).filter(([x]) => x).sort((a, b) => a[0].index - b[0].index)[0] || [null, []];
+    if (!m) return null;
+    const month = MONTHS.indexOf(m[mm].slice(0, 3).toLowerCase()) + 1 || Number(m[mm]), key = `${m[y]}-${pad(month)}`, real = month <= 12 && Number(m[d]) >= 1 && Number(m[d]) <= shiftPeriod(key, 0).days;
+    return { date: real ? `${key}-${pad(Number(m[d]))}` : null, time: m[4] ? `${m[4]}${m[5] ? ' ' + m[5] : ''}` : null, clock: m[4] ? `${pad(m[5] ? (parseInt(m[4], 10) % 12) + (/p/i.test(m[5]) ? 12 : 0) : parseInt(m[4], 10))}:${m[4].slice(-2)}` : null, from: m.index, to: m.index + m[0].length };
+  }
+  // `amount` in our dollars, or null with what the line `said`: other money, less than nothing, a number that isn't clear.
+  // `sure` tells it from a shop that is called 360.
+  function readMoney(part) {
+    const m = /^([-−]?)([^\d.,−-]*)(\d[\d.,]*)([^\d.,−-]*)$/.exec(part.replace(/\s/g, '')), sign = m && (m[2] + m[4]).toUpperCase(), ours = OUR_MONEY.includes(sign);
+    if (!m || !(ours || OTHER_MONEY.test(sign))) return null;
+    const clear = ours && !m[1] && /^(\d+|\d{1,3}(,\d{3})+)([.,]\d{1,2})?$/.test(m[3]), amount = clear ? parseAmount(m[3]) : null;
+    return { amount, said: clear ? null : part, sure: sign !== '' || /[.,]\d{1,2}$/.test(m[3]) };
+  }
+  function readTap(raw, today) {
+    const s = raw.replace(/[\u00a0\u202f]/g, ' '), on = findDay(s), piped = /[|;\t]/.test(s);
+    if (!on || !on.date || on.date > today) return null;
+    let rest = `${s.slice(0, on.from)}|${s.slice(on.to)}`;
+    if (!piped) rest = rest.replace(/(\D),/g, '$1|').replace(/,(\D)/g, '|$1'); // a comma between two digits is part of a number
+    const parts = rest.split(/[|;\t]/).map((x) => x.replace(/^[\s"]+|[\s"]+$/g, '')).filter(Boolean), sums = parts.map(readMoney), at = Math.max(sums.findIndex((x) => x && x.sure), -1), n = at >= 0 ? at : sums.findIndex(Boolean);
+    const names = parts.filter((_, i) => i !== n), shop = (piped ? names[0] : names.join(', ')) || '';
+    return n < 0 && !shop ? null : { date: on.date, time: on.time, clock: on.clock, amount: n < 0 ? null : sums[n].amount, said: n < 0 ? null : sums[n].said, shop };
+  }
+  // Every line of the file. `id` is made of the line itself and how many like it came before, so it stays the same.
+  function readTaps(text, today) {
+    const seen = {}, lines = String(text).split(/\r?\n/).flatMap((line) => {
+      const cut = [];
+      let s = line.trim();
+      for (let on = findDay(s); on && on.from === 0; on = findDay(s)) { const next = findDay(s.slice(on.to)); if (!next) break; cut.push(s.slice(0, on.to + next.from)); s = s.slice(on.to + next.from); } // no new line was made between them
+      return [...cut, s];
+    });
+    return lines.filter((s) => /\d/.test(s)).map((raw) => {
+      let n = 2166136261;
+      for (let i = 0; i < raw.length; i++) n = Math.imul(n ^ raw.charCodeAt(i), 16777619) >>> 0;
+      const key = n.toString(36), id = `${key}:${(seen[key] = (seen[key] || 0) + 1)}`, x = readTap(raw, today);
+      return x ? { id, raw, ...x } : { id, raw, bad: true };
+    });
+  }
+  // What came after the last line that was dealt with. Each payment gets the kind a line by hand would get. `twin` is the
+  // line that was typed by hand for it, and `known` says that it counts by itself, like a bill.
+  function newTaps(L, text, today) {
+    const all = readTaps(text, today), written = new Set(L.entries.map((e) => e.tap).filter(Boolean)), fresh = all.slice(all.findLastIndex((x) => x.id === L.taps.last) + 1).filter((x) => !written.has(x.id));
+    const byHand = L.entries.filter((e) => !e.tap && e.amount > 0), apart = (e, x) => Math.abs(daysBetween(e.date, x.date));
+    return {
+      last: all.length ? all.at(-1).id : L.taps.last, bad: fresh.filter((x) => x.bad).map((x) => x.raw),
+      list: fresh.filter((x) => !x.bad).map((x) => {
+        const cat = guessCat(x.shop, L), before = cat === 'car' && L.entries.findLast((e) => e.cat === 'car' && plain(e.note) === plain(x.shop)), car = cat === 'car' ? (before && before.car) || carKind(x.shop) || 'other' : null;
+        const twin = (x.amount && byHand.filter((e) => (e.whole || e.amount) === x.amount && apart(e, x) <= 1).sort((a, b) => apart(a, x) - apart(b, x))[0]) || null, by = x.amount && counted(L, x.shop, x.amount, x.date, car);
+        if (twin) byHand.splice(byHand.indexOf(twin), 1);
+        return { ...x, cat, car, twin, known: by && by.by !== 'new' && by.by !== 'maybe' ? by : null };
+      }),
+    };
+  }
+  function takeTaps(L, { list, take, last }) {
+    const taken = new Set(take.map((x) => x.id));
+    for (const x of take) {
+      const e = { id: uid(), date: x.date, amount: x.amount, note: x.shop, cat: x.cat, ...(x.cat === 'car' ? { car: x.car } : {}), tap: x.id }, b = L.bank.find((y) => y.date === x.date);
+      L.entries.push(e);
+      if (b && b.at && x.clock && x.clock <= b.at) b.has.push(e.id); // paid before the balance was typed that day, so it was in it
+    }
+    for (const x of list) if (x.twin && !taken.has(x.id)) L.entries.find((e) => e.id === x.twin.id).tap = x.id; // that line is this payment, so it isn't taken for the next one
+    L.taps.last = last;
+  }
+
   // ---------- the seven stamps ----------
   const isWritten = (L, day) => L.quiet.includes(day) || L.entries.some((e) => e.date === day);
 
@@ -1597,7 +1722,7 @@
     changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, moveOver, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
     owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
-    CAR, carKind, isCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
+    readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
   };
 });

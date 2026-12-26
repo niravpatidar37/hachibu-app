@@ -137,7 +137,7 @@ function writePart(L) {
     if (cut === null) return;
     const about = d.cat === 'car' ? more.read(d.date, n) : {};
     if (!about) return;
-    const e = { id: C.uid(), date: d.date, amount: n, note: d.note.trim(), cat: d.cat, ...about };
+    const e = { id: C.uid(), date: d.date, amount: n, note: d.note.trim(), cat: d.cat, ...about, ...(d.once ? { once: true } : {}) };
     App.draft = blankDraft();
     App.echo = cut ? { ...e, amount: cut.mine, cut: { ...cut, left: cut.way === 'back' ? C.r2(n - cut.mine) : n } } : e;
     App.refocus = window.matchMedia('(min-width: 821px)').matches;
@@ -146,22 +146,23 @@ function writePart(L) {
     change((X) => { if (cut) C.share(X, e, cut); else X.entries.push(e); }, e.date !== App.today && `Written for ${fullDay(e.date)}.`); // today shows in the number at the top, another day doesn't
     if (cut && !cut.mine) toast(`${owes({ ...cut })} ${cashText(n)}. None of it is your spending.`);
   };
-  const unwritten = () => d.date === App.today && !C.isWritten(L, App.today), nothing = h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today), hidden: !unwritten() }, 'I spent nothing today');
+  const unwritten = () => d.date === App.today && !C.isWritten(L, App.today), nothing = h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today), hidden: !unwritten() }, 'I spent nothing today'), taps = L.taps.last && tapPicker();
   return partAt('write', title,
     form(submit, h('div', { class: 'stack' },
       h('div', { class: 'line', style: 'gap:14px 24px' }, boxes, h('div', { style: 'flex:1 1 200px' }, note), h('div', { style: 'flex:0 1 170px' }, on)),
       ask, chips, more, split, oops,
       h('div', { class: 'line' }, h('button', { class: 'go' }, 'Write it down'),
-        nothing,
+        nothing, taps && [h('button', { type: 'button', class: 'alt', onclick: () => taps.click() }, 'Apple Pay'), taps],
         h('button', { type: 'button', class: 'quiet', onclick: otherCard }, 'Something else happened')))),
     echoLine(L));
 }
 // Loans, bills and jars count by themselves. When one of those payments is typed by hand, this asks
 // before it is written, so nothing counts twice. `line` remembers the note that is to be written anyway.
+// Car insurance comes back, so that is asked too: `line.once` remembers that it doesn't.
 function countedAsk(line, read, clear) {
   const el = h('div', { class: 'inset stack', role: 'status' }), b = (cls, text, f) => h('button', { type: 'button', class: cls, onclick: f }, text);
   const say = (text, ...buttons) => [h('p', null, text), h('div', { class: 'line' }, buttons)];
-  const answer = (x, { note, amount, date }) => {
+  const answer = (x, { note, amount, date, car }) => {
     const L = App.state(), d = L.debts.find((y) => y.id === x.id), jar = L.yearly.find((y) => y.id === x.id), then = (f) => () => { clear(); f(); }, nothing = then(() => toast('Nothing to write, then.'));
     const anyway = (text) => b('quiet', text, () => { line.asIs = note; el.look(); }), since = d && (d.seen || d.on); // what was paid before that day is in the balance already
     if (x.by === 'loan') return say(`The regular payments on ${called(d)} count by themselves, with your bills. Was this one of them?`, b('go', 'Yes, it’s counted', nothing), date >= since && b('alt', 'No, something extra', then(() => extraCard(d, amount))), anyway('Something else'));
@@ -169,13 +170,16 @@ function countedAsk(line, read, clear) {
     if (x.by === 'card') return say('Paying a card isn’t new spending when you wrote down what you bought with it.', b('go', `I paid ${called(d)}`, then(() => extraCard(d, amount, 'written'))), anyway('Something else'));
     if (x.by === 'debt') return say(`You owe ${called(d)} ${cashText(C.owed(d, App.today))}. Does this come off it?`, b('go', 'Yes, take it off', then(() => extraCard(d, amount))), anyway('Something else'));
     if (x.by === 'bill') return say(`${x.name} is in your bills, so it’s counted already.`, b('go', 'Nothing to write', nothing), anyway('This is on top of it'));
+    if (x.by === 'maybe') { const bill = L.bills.find((y) => y.id === x.id); return say(['You have a bill called ', h('span', { class: 'hand' }, x.name), ', ', cash(bill.amount), ' a month. Is that the one for the car?'], b('go', 'Yes, that’s the one', then(() => change((X) => C.forCar(X, x.id, true), `${x.name} shows under Car now. It counts by itself.`))), b('alt', 'No, another one', () => { change((X) => C.forCar(X, x.id, false)); el.look(); })); }
+    if (x.kind === 'insurance') return say('Do you pay it every month? Then it belongs with your bills. Written there once, it counts by itself.', b('go', 'Yes, add it to my bills', then(() => billCard(null, { name: C.carBillName(L, 'insurance', note), amount, day: date < App.today ? Number(date.slice(8)) : null, car: 'insurance' }))),
+      b('alt', 'I pay it once a year', () => { if (!amount) { toast('Write what it cost first.'); return; } then(() => yearlyInsurance({ date, amount, note, car: 'insurance' }, true))(); }), b('quiet', 'Just this once', () => { line.once = true; el.look(); }));
     if (x.by === 'jar') return say(`${x.name} has its own jar, with ${cashText(C.jar(L, jar, App.today.slice(0, 7)))} in it.`, b('go', 'Pay it from the jar', then(() => jarCard(jar, amount))), anyway('Something else'));
     if (x.kind === 'loan') return say('Write a loan down once, and its payments count by themselves, down to the last one.', b('go', 'Write the loan down', then(() => debtForm(null, 'loan'))), anyway('Just write this line'));
     if (x.kind === 'card') return say('Paying a card isn’t new spending if you write down what you buy with it. Write the card itself down once, and you see it shrink.', b('go', 'Write the card down', then(() => debtForm(null, 'card'))), anyway('Just write this line'));
     if (x.by === 'friend') { const y = C.openFriends(L).find((z) => z.id === x.id); return say(`Your part of ${y.note ? `“${y.note}”` : 'that'} counted on ${shortDay(y.date)} already. Is this you paying ${y.who || 'your friend'} back?`, b('go', 'Yes, that settles it', then(() => change((X) => C.squareUp(X, y.id, amount, App.today), 'Settled. It isn’t counted twice.'))), anyway('Something else')); }
     return say('A lease comes back every month, so it belongs with your bills. Written there once, it counts by itself.', b('go', 'Add it to my bills', then(() => billCard(null, { name: note.trim(), amount }))), anyway('Just write this line'));
   };
-  el.look = () => { const now = read(), x = line.asIs === now.note ? null : C.counted(App.state(), now.note, now.amount, now.date, now.car); el.hidden = !x; if (x) put(el, ...answer(x, now)); return !x; };
+  el.look = () => { const now = read(), y = line.asIs === now.note ? null : C.counted(App.state(), now.note, now.amount, now.date, now.car), x = y && y.kind === 'insurance' && line.once ? null : y; el.hidden = !x; if (x) put(el, ...answer(x, now)); return !x; };
   // Asked again on the way to being written: bring it into view, it may be above what the thumb was on.
   el.show = () => { el.scrollIntoView({ block: 'center' }); el.querySelector('button').focus({ preventScroll: true }); };
   el.look();
