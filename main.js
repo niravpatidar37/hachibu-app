@@ -21,7 +21,7 @@ function draw() {
   const tabs = document.getElementById('tabs');
   tabs.hidden = document.getElementById('settings').hidden = !open;
   document.getElementById('when').textContent = open ? when(App.today, { weekday: 'long', month: 'long', day: 'numeric' }) : '';
-  if (L?.started) C.ensureMonth(L, App.today);
+  if (L?.started) C.noteDay(L, App.today);
   if (!tabs.childElementCount) for (const [id, name] of PAGES) tabs.append(h('button', { type: 'button', 'data-page': id, onclick: () => go(id) }, name));
   for (const b of tabs.children) { if (b.dataset.page === App.page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
 

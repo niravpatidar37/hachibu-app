@@ -159,7 +159,7 @@ function toast(text, undo) {
 // Every change to the ledger goes through here. With `said`, a message appears that can undo it.
 function change(fn, said) {
   const before = said && structuredClone(App.state());
-  App.store.mutate((L) => { fn(L); C.ensureMonth(L, App.today); });
+  App.store.mutate((L) => { fn(L); C.noteDay(L, App.today); });
   if (said) toast(said, () => App.store.mutate((L) => { for (const k of Object.keys(L)) delete L[k]; Object.assign(L, structuredClone(before)); }));
 }
 const PAGES = [['today', 'Today'], ['ledger', 'Ledger'], ['wants', 'Wants'], ['goals', 'Goals'], ['craft', 'Craft']];

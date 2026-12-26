@@ -5,8 +5,8 @@ App.pages.goals = () => {
   const L = App.state(), g = C.goals(L, App.today);
   return h('div', null, lead('Where this is going', 'Everything here is in today’s dollars, worked out from what you really set aside. It moves when you do.'),
     h('div', { class: 'two' },
-      h('div', null, L.home.on && homePart(L, g), freePart(L, g)),
-      h('div', null, orderPart(L, g), learnPart(L), tipPart(L, g), gamanPart(L), !L.home.on && h('section', { class: 'part' }, h('button', { type: 'button', class: 'alt', onclick: () => change((X) => { X.home.on = true; }) }, 'Plan to buy a home')))));
+      h('div', null, worthPart(L), L.home.on && homePart(L, g), freePart(L, g)),
+      h('div', null, tryPart(), orderPart(L, g), learnPart(L), tipPart(L, g), gamanPart(L), !L.home.on && h('section', { class: 'part' }, h('button', { type: 'button', class: 'alt', onclick: () => change((X) => { X.home.on = true; }) }, 'Plan to buy a home')))));
 };
 
 const setHome = (o) => change((L) => Object.assign(L.home, o));
@@ -103,7 +103,7 @@ function freePart(L, g) {
   return partAt('free', `Stop working by ${G.free}`,
     h('p', { class: 'sub' }, 'At today’s pace, work becomes optional at'), h('span', { class: 'figure' }, f.age === null ? 'not yet' : `age ${Math.floor(f.age)}`),
     h('p', null, !late ? h('span', { class: 'mark' }, `${count(Math.floor(G.free - f.age), 'year')} to spare.`) : live ? ['To make it ', String(G.free), ', live on ', h('span', { class: 'mark' }, cash(live)), ` a month instead of ${cashText(round(g.living))}, or let every raise go to savings.`] : 'Not on this income alone. Raises that never reach your lifestyle are what change it.'),
-    pathChart(f, G.free),
+    pathChart(f, G.free), freedLine(L, g),
     h('p', { class: 'sub small' }, `Enough is ${cashText(f.target)}. It pays for today’s life, drawing ${g.plan.draw}% a year, on top of CPP and OAS from 65.${L.home.on ? ' Buying the home is counted, and so is not paying rent afterwards. What the home is worth is not.' : ''}`),
     h('div', { class: 'grid2', style: 'margin-top:16px' }, slider('Stop working by', G.free, Math.max(35, Math.ceil(g.age) + 1), 70, 1, String, (x) => setGoal({ free: x })), slider('Yearly raises, all saved', G.raise, 0, 5, 0.5, (x) => (x ? x + '%' : 'none'), (x) => setGoal({ raise: x })),
       slider('Growth after inflation', G.real, 1, 7, 0.5, (x) => x + '%', (x) => setGoal({ real: x })), slider('Part-time pay after that', G.later, 0, 4000, 100, (x) => (x ? cashText(x) + ' a month' : 'none'), (x) => setGoal({ later: x })), slider('CPP and OAS from 65', G.pension, 0, 2500, 50, (x) => (x ? cashText(x) + ' a month' : 'none'), (x) => setGoal({ pension: x })),
@@ -111,6 +111,12 @@ function freePart(L, g) {
     h('div', { class: 'folds' }, panel('free-life', `Life on the way${G.events.length ? ` (${G.events.length})` : ''}`, h('p', { class: 'sub' }, 'A wedding, a child, a year of studies. Add it and see what it does to the date.'),
       G.events.length > 0 && h('ul', { class: 'rows' }, G.events.map((e, i) => h('li', null, h('span', null, h('span', { class: 'hand' }, e.name), h('span', { class: 'tag' }, `at ${e.age}${e.once ? `, ${cashText(e.once)} once` : ''}${e.monthly ? `, ${cashText(e.monthly)} a month for ${e.years} years` : ''}`)), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => X.goal.events.splice(i, 1), `${e.name} removed.`) }, 'Remove')))),
       h('button', { type: 'button', class: 'alt', onclick: () => eventCard(g) }, 'Add something'))));
+}
+// What the loans take now can be saved once they are paid. It makes a big difference for later, so it says when it counts.
+function freedLine(L, g) {
+  const tap = (text, keep) => h('button', { type: 'button', class: 'quiet', style: 'padding-block:0;min-height:0', onclick: () => setGoal({ keep }) }, text);
+  if (g.freed) return h('p', null, `The loans are paid in ${monthName(g.freed.end.slice(0, 7))}. From then on their `, cash(round(g.freed.n)), ' a month goes to savings, here and for the home. ', tap('Don’t count that', false));
+  return !L.goal.keep && C.openDebts(L, App.today).some((d) => d.pay) ? h('p', { class: 'sub' }, 'What the loans take now isn’t counted as savings for later. ', tap('Count it once they are paid', true)) : null;
 }
 function eventCard(g) {
   const name = h('input', { type: 'text', maxlength: 30 }), at = h('input', { type: 'text', inputmode: 'numeric', maxlength: 2, value: Math.ceil(g.age) + 2 }), once = moneyBox(0, { placeholder: '0' }), monthly = moneyBox(0, { placeholder: '0' }), years = h('input', { type: 'text', inputmode: 'numeric', maxlength: 2, value: 1 });

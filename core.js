@@ -119,9 +119,17 @@
   // livingBase is the monthly pay you settled your lifestyle on. Of a usual cheque, 20% moves
   // first. Anything above the usual cheque (overtime, a raise) moves whole, and so does the
   // extra cheque of a three-payday month, because you already live on two.
+  // `extra` is what a usual month moves on top of that. Below nothing, that much goes to a loan instead.
   function toMove(s, came, isExtra) {
     if (isExtra) return came;
-    return Rules.moveFirst(cents(came), cents(s.livingBase), usualCheques(s.pay), s.savePct, cents(s.extra || 0)) / 100;
+    const n = usualCheques(s.pay), extra = s.extra || 0, all = Rules.moveFirst(cents(came), cents(s.livingBase), n, s.savePct, cents(Math.max(0, extra))) / 100;
+    return extra < 0 ? Math.max(0, all + Math.round(extra / n)) : all;
+  }
+  // The plan of a payday. A raise starts on one: `next` waits for that day, and `was` is how it was before the last one,
+  // because the earlier pays of that month keep their amount.
+  function planOn(s, date) {
+    const { next, was, ...pay } = s.pay, x = next && date >= next.from ? { ...next, extra: r2((s.extra || 0) - (next.plus ? next.plus.month : 0)) } : was && date < was.from ? was : null;
+    return x ? { ...s, livingBase: x.livingBase, extra: x.extra, pay: { ...pay, amount: x.amount } } : s;
   }
 
   // ---------- the ledger ----------
@@ -150,10 +158,10 @@
       v: 1, started: null,
       settings: { province: 'ON', pay: { every: '2weeks', amount: 0, date: null, days: [15, 31] }, livingBase: 0, savePct: 20, extra: 0, opening: 0, theme: 'auto', tint: 'blue', lockAfter: 2, open: false },
       bills: [], ended: [], yearly: [], debts: [], months: {}, entries: [], friends: [], bank: [], taps: { last: null }, quiet: [], skipTo: null, nextCopy: null,
-      savings: [], extraIn: [], wants: [], sell: [], lean: null, leanPast: [],
+      savings: [], extraIn: [], wants: [], sell: [], lean: null, leanPast: [], things: [], worth: [], renewLater: null,
       invest: { value: 0, notes: {}, tips: [], letter: null, falls: [] },
       craft: { name: '', goal: 60, log: {} },
-      goal: { age: null, on: null, match: false, free: 65, real: 5, draw: 3.5, later: 0, raise: 0, pension: 1500, events: [] },
+      goal: { age: null, on: null, match: false, free: 65, real: 5, draw: 3.5, later: 0, raise: 0, pension: 1500, keep: true, events: [] },
       home: { on: true, age: 35, price: 0, gross: 0, partner: 0, rate: 4.8, years: 30, growth: 1, fhsa: false, fhsaUsed: 0 },
       car: { since: null, every: {}, last: {}, readings: [], own: [], later: {} },
       credit: { scores: [], late: null, noCard: false, reports: { equifax: null, transunion: null }, later: null },
@@ -173,16 +181,18 @@
     const m = L.months[p.key] || (L.months[p.key] = { opened: null, kaizen: null, stamps: {} });
     const from = L.started && L.started > p.start ? L.started : p.start;
     for (const d of L.debts) tidy(d, today);
-    for (const b of L.bills) if (b.next && b.next.from <= p.key) { b.amount = b.next.amount; delete b.next; } // a new amount that was waiting for its month
+    for (const b of L.bills) if (b.next && b.next.from <= p.key) startAmount(L, b, b.next); // a new amount that was waiting for its month
+    if (s.pay.next && s.pay.next.from <= today) startRaise(L, today);
+    if (s.pay.was && s.pay.was.from < shiftPeriod(p.key, -1).start) delete s.pay.was; // last month's pays can still be stamped
     const partial = from > p.start;
     const n = usualCheques(s.pay);
     const away = (d) => [...L.leanPast, ...(L.lean ? [L.lean] : [])].some((x) => d >= x.since && (!x.until || d < x.until));
     const all = [...new Set([...paydaysIn(s.pay, p).filter((d) => !away(d)), ...Object.keys(m.stamps)])].sort();
     m.from = from;
     m.cheques = all.map((date, i) => ({ date, extra: !partial && i >= n })).filter((c) => c.date >= from).map((c) => {
-      const stamp = m.stamps[c.date];
-      const came = stamp ? stamp.came : s.pay.amount;
-      return { ...c, came, move: toMove(s, came, c.extra), stamped: !!stamp, moved: stamp ? stamp.moved : 0 };
+      const stamp = m.stamps[c.date], plan = planOn(s, c.date);
+      const came = stamp ? stamp.came : plan.pay.amount;
+      return { ...c, came, move: toMove(plan, came, c.extra), stamped: !!stamp, moved: stamp ? stamp.moved : 0 };
     });
     m.lean = !!L.lean;
     m.bills = [...billsOf(L, p.key).map(({ next, ...b }) => ({ ...b })), ...L.yearly.map((y) => ({ id: 'y:' + y.id, name: y.name, kind: 'yearly', amount: m.lean ? 0 : yearlyShare(L, y, p.key) })).filter((b) => b.amount > 0),
@@ -191,12 +201,12 @@
       m.income = r2(sum(m.cheques, (c) => c.came) + (L.lean.since <= p.start ? L.lean.monthly : 0));
       m.setAside = sum(m.cheques, (c) => c.moved);
       m.limit = L.lean.budget;
-      return p;
+    } else { // a short first page has no full month of pay behind it, so its limit comes from a usual month
+      const usual = planOn(s, from).livingBase;
+      m.income = partial ? usual : sum(m.cheques, (c) => c.came);
+      m.setAside = partial ? n * toMove(planOn(s, from), usual / n, false) : sum(m.cheques, (c) => c.move);
+      m.limit = r2(m.income - m.setAside);
     }
-    // A short first page has no full month of pay behind it, so its limit comes from a usual month.
-    m.income = partial ? s.livingBase : sum(m.cheques, (c) => c.came);
-    m.setAside = partial ? n * toMove(s, s.livingBase / n, false) : sum(m.cheques, (c) => c.move);
-    m.limit = r2(m.income - m.setAside);
     return p;
   }
 
@@ -308,7 +318,7 @@
     if (moved > 0) L.savings.push({ id: uid(), date: today, amount: moved, kind: 'payday', ref: date });
     const c = (m.cheques || []).find((x) => x.date === date);
     if (!c) return;
-    Object.assign(c, { came, moved, move: toMove(L.settings, came, c.extra), stamped: true });
+    Object.assign(c, { came, moved, move: toMove(planOn(L.settings, date), came, c.extra), stamped: true });
     if (m.from > shiftPeriod(key, 0).start) return;
     m.income = sum(m.cheques, (x) => x.came);
     m.setAside = sum(m.cheques, (x) => x.move);
@@ -365,7 +375,7 @@
     const m = L.months[periodOf(today).key];
     const s = L.settings;
     const old = m.kaizen, loan = old && old.type === 'loan' && L.debts.find((d) => d.id === old.debt);
-    if (old && old.type === 'more') s.extra = Math.max(0, r2(s.extra - old.add));
+    if (old && old.type === 'more') s.extra = r2(s.extra - old.add);
     if (loan) changeDebt(L, loan.id, { plus: Math.max(0, r2(loan.plus - old.add)) }, today);
     m.kaizen = idea ? { ...idea, chosen: today } : null;
     if (idea && idea.type === 'more') s.extra = r2(s.extra + idea.add);
@@ -462,14 +472,58 @@
     return { total: Object.values(log).reduce((a, b) => a + b, 0), today: log[today] || 0, streak, days7 };
   }
 
-  function raisePlan(L, cheque, sharePct) {
-    const s = L.settings;
-    const n = usualCheques(s.pay);
+  // Another pay from the payday `from` on. `sharePct` of what it adds goes into your life and the rest to savings.
+  // With less pay you live on less, but only as far as you have to.
+  function raisePlan(L, cheque, sharePct, from) {
+    const { next, ...pay } = L.settings.pay, now = { ...L.settings, pay }, s = from ? planOn(now, addDays(from, -1)) : now;
+    const n = usualCheques(pay), more = cheque - s.pay.amount;
     const month = (set, c) => { const aside = n * toMove(set, c, false); return { aside, limit: r2(n * c - aside) }; };
-    const before = month(s, s.pay.amount);
-    const livingBase = r2(s.livingBase + Math.max(0, cheque - s.pay.amount) * n * sharePct / 100);
-    const after = month({ ...s, livingBase }, cheque);
+    const livingBase = more < 0 ? Math.min(s.livingBase, r2(cheque * n)) : r2(s.livingBase + more * n * sharePct / 100);
+    const before = month(s, s.pay.amount), after = month({ ...s, livingBase }, cheque);
     return { livingBase, limit: after.limit, setAside: after.aside, more: r2(after.aside - before.aside), lifestyle: r2(after.limit - before.limit) };
+  }
+  // `gross` is the new salary for a whole year, which lenders look at. `plus` is an extra on a loan that starts with it, and
+  // `month` what that takes out of the savings. There is one raise at a time: a second one that is put in for the same
+  // month was a better try at the first.
+  function planRaise(L, { amount: n, from, livingBase, gross, plus }, today) {
+    L.settings.pay.next = { from, amount: n, livingBase, ...(gross ? { gross } : {}), ...(plus ? { plus } : {}) };
+    ensureMonth(L, today);
+  }
+  function startRaise(L, today) {
+    const s = L.settings, { next, was } = s.pay, again = was && next.from.slice(0, 7) <= was.from.slice(0, 7), before = again ? was : { amount: s.pay.amount, livingBase: s.livingBase, extra: s.extra || 0 };
+    const plus = next.plus, d = plus && L.debts.find((x) => x.id === plus.id && x.pay && owed(x, today) > 0); // when that loan is gone by now, its part goes to savings
+    s.pay.was = { amount: before.amount, livingBase: before.livingBase, extra: before.extra, from: next.from };
+    s.pay.amount = next.amount;
+    s.livingBase = next.livingBase;
+    if (next.gross) L.home.gross = next.gross;
+    delete s.pay.next;
+    if (!d) return;
+    changeDebt(L, d.id, { plus: r2(d.plus + plus.n) }, today);
+    s.extra = r2((s.extra || 0) - plus.month);
+  }
+  // What a raise adds goes into your life for `share` percent. The rest goes to savings, or to the loan `to`. When that is
+  // paid off, "save the payment" brings all of it to savings.
+  function useRaise(L, { amount: n, from, share, gross, to }, today) {
+    const x = raisePlan(L, n, share, from), d = to && L.debts.find((y) => y.id === to && y.pay), more = d && x.more > 0 ? Math.floor(x.more * 12 / PER_YEAR[d.pay.every]) : 0;
+    planRaise(L, { amount: n, from, livingBase: x.livingBase, gross, ...(more ? { plus: { id: to, n: more, month: aMonth([[more, d.pay.every]]) } } : {}) }, today);
+  }
+  function dropRaise(L, today) {
+    delete L.settings.pay.next;
+    ensureMonth(L, today);
+  }
+  // The next `n` paydays, today's too.
+  function comingPaydays(pay, today, n) {
+    const out = [];
+    for (let p = periodOf(today); out.length < n; p = shiftPeriod(p.key, 1)) out.push(...paydaysIn(pay, p).filter((d) => d >= today));
+    return out.slice(0, n);
+  }
+  // The plan as the settings have it. A raise that waits stays, unless there are other paydays now.
+  // Living costs follow the pay, unless it is a `raise` that is kept out of them or the pay didn't change.
+  function changePlan(L, { pay, raise, savePct, province }, today) {
+    const s = L.settings, { next, was } = s.pay, more = pay.every === s.pay.every && pay.amount > s.pay.amount, livingBase = (raise && more) || (pay.every === s.pay.every && pay.amount === s.pay.amount) ? s.livingBase : r2(pay.amount * usualCheques(pay)), same = String(comingPaydays(pay, today, 5)) === String(comingPaydays(s.pay, today, 5));
+    const keep = { ...(same && was ? { was } : {}), ...(same && next ? { next: { ...next, livingBase: r2(next.livingBase + livingBase - s.livingBase) } } : {}) };
+    Object.assign(s, { pay: { ...pay, ...keep }, livingBase, savePct, province });
+    ensureMonth(L, today);
   }
 
   // ---------- costs that come once a year ----------
@@ -521,13 +575,19 @@
 
   // ---------- bills that change or stop ----------
   // `from` is the first month of a new amount. If that is still to come, the amount waits until then.
-  function changeBill(L, id, { amount: n, from, ...over }, today) {
+  // `less` is what it takes off the percent for savings, from that same month on.
+  function changeBill(L, id, { amount: n, from, less, ...over }, today) {
     const later = from > periodOf(today).key;
     let b = L.bills.find((x) => x.id === id);
     if (!b) L.bills.push((b = { id: uid(), amount: 0 }));
     Object.assign(b, over);
-    if (n !== undefined) { delete b.next; if (later) b.next = { from, amount: n }; else b.amount = n; }
+    if (n !== undefined) { delete b.next; if (later) b.next = { from, amount: n, ...(less ? { less } : {}) }; else startAmount(L, b, { amount: n, less }); }
     ensureMonth(L, today);
+  }
+  function startAmount(L, b, { amount: n, less }) {
+    b.amount = n;
+    delete b.next;
+    if (less) L.settings.savePct = Math.min(70, Math.max(5, L.settings.savePct - less));
   }
   // `last` is the last month it takes money: until then it is still counted, after that it is only remembered.
   function endBill(L, id, last, today) {
@@ -707,7 +767,7 @@
   const debtCost = (L, today) => sum(openDebts(L, today), (d) => owed(d, today) * d.rate / 100);
 
   // What a usual month leaves to live on, once the savings have moved.
-  const livingOf = (L) => { const s = L.settings, n = usualCheques(s.pay); return r2(s.livingBase - n * toMove(s, s.livingBase / n, false)); };
+  const livingOf = (L) => { const s = L.settings, n = usualCheques(s.pay), pay = s.extra < 0 ? Math.max(s.pay.amount, s.livingBase / n) : s.livingBase / n; return r2(n * (pay - toMove(s, pay, false))); }; // a raise that goes to a loan is lived on too, for as long as that lasts
   const DEAR = 7; // percent a year: above this, clearing a debt beats what savings and shares can be expected to bring
   // Of `n` that has just come into savings, how much does more on a debt. A month of living stays where it is.
   function sendOn(L, n, today) {
@@ -834,9 +894,19 @@
     const b = bill && L.bills.find((x) => x.id === bill);
     if (b) { d.wasBill = b; L.bills = L.bills.filter((x) => x !== b); }
   }
+  // An extra that a raise pays comes out of the savings. When it gets smaller or stops, that part goes back to them.
+  function giveBack(L, d, plus = 0) {
+    const s = L.settings, less = d.pay ? aMonth([[Math.max(0, d.plus - plus), d.pay.every]]) : 0;
+    if (s.extra < 0) s.extra = r2(Math.min(0, s.extra + less));
+  }
+  function setPlus(L, id, n, today) {
+    giveBack(L, L.debts.find((x) => x.id === id), n);
+    changeDebt(L, id, { plus: n }, today);
+  }
   // A debt that leaves the ledger. One that was a mistake gives back the bill it took the place of.
   function dropDebt(L, id, mistake, today) {
     const d = L.debts.find((x) => x.id === id);
+    if (!d.done) giveBack(L, d);
     L.debts = L.debts.filter((x) => x !== d);
     if (mistake && d.wasBill) L.bills.push(d.wasBill);
     ensureMonth(L, today);
@@ -877,11 +947,12 @@
     const d = L.debts.find((x) => x.id === id);
     d.done = today;
     if (keep && d.pay) L.settings.extra = r2(L.settings.extra + (d.pay.amount + d.plus) * USUAL[d.pay.every]);
+    else giveBack(L, d);
   }
   // Or it goes on to the next debt, `to`. One without a regular payment takes over the whole schedule.
   function passOn(L, id, to, today) {
     const [d, next] = [id, to].map((x) => L.debts.find((y) => y.id === x)), freed = r2(d.pay.amount + d.plus);
-    finishDebt(L, id, false, today);
+    d.done = today;
     changeDebt(L, to, next.pay ? { plus: r2(next.plus + sameMoney(freed, d, next)) } : { balance: owed(next, today), pay: { ...d.pay, amount: freed } }, today);
   }
   // Takes an extra payment back out of its loan, also when it has already moved to the history.
@@ -1112,6 +1183,82 @@
     ensureMonth(L, today);
   }
 
+  // ---------- bills that go up, and contracts that renew ----------
+  const PRICES = [
+    ['rent', wholeWords('rent|rental')], ['internet', wholeWords('internet|wi-?fi|fibe|fibre|fiber|teksavvy|oxio|ebox|cogeco|videotron|shaw')], ['phone', wholeWords('phone|cell|mobile|wireless|sim|fido|koodo|freedom|chatr|fizz|virgin|rogers|bell|telus')],
+    ['power', wholeWords('hydro|electricity|power|gas|heating|heat|enbridge|water|alectra|atco|fortis|fortisbc|epcor|enmax')],
+  ];
+  function priceKind(b) {
+    if (covers(b) || /insur/i.test(b.name)) return 'insurance';
+    const hit = PRICES.find(([, re]) => re.test(plain(b.name)));
+    return hit ? hit[0] : b.kind === 'sub' ? 'sub' : null;
+  }
+  // The most rent can go up by in a year without the board's approval, for most homes in Ontario that were lived in before
+  // November 16, 2018. Source: ontario.ca, "Residential rent increases", read December 2026. Other years are never guessed.
+  const RENT = { 2026: 2.1, 2027: 1.9 };
+  function rentRule(L, was, now, key) {
+    const pct = L.settings.province === 'ON' && RENT[key.slice(0, 4)], most = pct && r2(was * (1 + pct / 100));
+    return pct ? { pct, most, over: now > most } : null;
+  }
+  // A bill that costs more than on one of the last two pages, or will soon. `fine` is the amount that was seen, and until
+  // when: after that month, going up again is news.
+  function billRises(L, today) {
+    const now = periodOf(today).key, keys = [-2, -1].map((n) => shiftPeriod(now, n).key);
+    return L.bills.filter((b) => b.amount > 0).map((b) => {
+      const old = keys.map((key) => ({ key, amount: ((L.months[key] || BLANK).bills.find((x) => x.id === b.id) || {}).amount || 0 })).filter((x) => x.amount), low = old.find((x) => x.amount < b.amount), kind = priceKind(b);
+      const x = b.next && b.next.amount > b.amount ? { was: b.amount, now: b.next.amount, since: b.next.from, coming: true } : low ? { was: low.amount, now: b.amount, since: [...old, { key: now, amount: b.amount }].find((y) => y.key > low.key && y.amount > low.amount).key, coming: false } : null;
+      if (!x || x.now - x.was < 0.5 || (b.fine && x.now <= b.fine.now && x.since <= b.fine.on)) return null;
+      const more = r2(x.now - x.was);
+      return { id: b.id, name: b.name, kind, car: covers(b), ...x, more, year: r2(more * 12), winter: kind === 'power' && ['11', '12', '01', '02', '03'].includes(x.since.slice(5)), rent: kind === 'rent' ? rentRule(L, x.was, x.now, x.since) : null };
+    }).filter(Boolean).sort((a, b) => b.more - a.more);
+  }
+  const riseSeen = (L, id, today) => { const b = L.bills.find((x) => x.id === id), now = periodOf(today).key; b.fine = b.next && b.next.from > now ? { on: b.next.from, now: Math.max(b.amount, b.next.amount) } : { on: now, now: b.amount }; };
+  // When the bank had less than expected, one of the bills that went out in between can cost more now.
+  function gapBills(L) {
+    const [a, b] = [L.bank.at(-2), L.bank.at(-1)], off = b ? bankOff(L, a, b) : null;
+    if (off === null || off > -0.5) return [];
+    return bankMoves(L, a, b).filter((x) => x.bill && -off <= -x.amount * 0.35 && L.bills.some((y) => y.id === x.bill)).map((x) => ({ id: x.bill, name: x.name, date: x.date, now: r2(-x.amount - off) })).sort((x, y) => x.now - y.now);
+  }
+  // From this month on it costs what was missing more. If it went out in an earlier month, that page is closed, so the
+  // difference of then becomes a line.
+  function billWasMore(L, id, today) {
+    const x = gapBills(L).find((y) => y.id === id), b = L.bills.find((y) => y.id === id), key = periodOf(today).key;
+    if (x.date.slice(0, 7) !== key) writeGap(L, today, { note: `${b.name} cost more`, ...(covers(b) ? { cat: 'car', car: 'insurance' } : { cat: guessCat(b.name, L) || 'home' }) });
+    changeBill(L, id, { amount: x.now, from: key }, today);
+  }
+
+  // Insurance, a phone and internet are cheaper for people who compare, and the moment for that is before they renew. `renews` on
+  // a bill is that month, or false when it doesn't. A yearly cost has its month already. Renewal papers of car insurance
+  // come about 30 days before (FSRA), so the nudge is a little earlier.
+  const AHEAD = { insurance: 45, phone: 30, internet: 30 };
+  const renewing = (L, id) => (id.startsWith('y:') ? L.yearly.find((y) => 'y:' + y.id === id) : L.bills.find((b) => b.id === id));
+  function renewals(L, today) {
+    const jars = L.yearly.filter((y) => priceKind(y) === 'insurance').map((y) => ({ id: 'y:' + y.id, name: y.name, amount: y.amount, when: y.due, kind: 'insurance', car: covers(y), jar: true, quiet: y.quiet }));
+    const bills = L.bills.filter((b) => b.renews && b.amount > 0).map((b) => ({ id: b.id, name: b.name, amount: b.amount, when: b.renews, kind: priceKind(b), car: covers(b), jar: false, quiet: b.quiet }));
+    const state = (x) => { const p = shiftPeriod(x.when, 0); return today > p.end ? (x.jar ? null : 'past') : today >= addDays(p.start, -(AHEAD[x.kind] || 30)) ? 'soon' : null; };
+    return [...bills, ...jars].filter((x) => !(x.quiet > today)).map(({ quiet, ...x }) => ({ ...x, state: state(x) })).filter((x) => x.state).sort((a, b) => (a.when < b.when ? -1 : a.when > b.when ? 1 : 0));
+  }
+  const comparable = (b) => !!AHEAD[priceKind(b)];
+  const renewAsk = (L) => L.bills.filter((b) => b.amount > 0 && comparable(b) && b.renews === undefined);
+  // Paid more than usual just this once, a late fee for one. The bill stays, and only what is on top becomes a line.
+  function onceMore(L, id, n, date) {
+    const b = L.bills.find((x) => x.id === id), kind = covers(b) ? { cat: 'car', car: 'insurance', once: true } : { cat: guessCat(b.name, L) || 'home' };
+    L.entries.push({ id: uid(), date, amount: r2(n - b.amount), note: `${b.name}, more this once`, ...(kind.cat === 'car' && !kind.car ? { cat: 'home' } : kind) });
+  }
+  // Seen on the day `date`: it costs `n` from now on. In a month that is over, only what was on top is still missing.
+  function billIsNow(L, id, n, date, today) {
+    const key = periodOf(today).key;
+    if (date.slice(0, 7) < key && n > L.bills.find((x) => x.id === id).amount) onceMore(L, id, n, date);
+    changeBill(L, id, { amount: n, from: key }, today);
+  }
+  const setRenew = (L, id, when) => { const b = L.bills.find((x) => x.id === id); b.renews = when; delete b.quiet; };
+  const renewLater = (L, id, until) => { renewing(L, id).quiet = until; };
+  function renewed(L, id, today) { // a year on, or as many as it takes
+    const b = renewing(L, id);
+    do b.renews = shiftPeriod(b.renews, 12).key; while (b.renews <= periodOf(today).key);
+    delete b.quiet;
+  }
+
   // ---------- the odometer and the service book ----------
   const reading = (text, re) => { const m = re.exec(String(text).trim()); return m && Number(m[1].replace(',', '.')) > 0 ? Number(m[1].replace(',', '.')) : null; };
   const parseKm = (text) => reading(String(text).replace(/(\d)[ ,\u00a0\u202f](?=\d{3})/g, '$1'), /^(\d+)(?:\.\d+)?\s*(?:km)?$/i);
@@ -1209,13 +1356,13 @@
     if (!words.length) return null;
     const friend = openFriends(L).find((x) => x.way === 'out' && x.date <= date && x.left === paid && (SENT.test(n) || holds(words, bare(x.who)))), back = friend ? { by: 'friend', id: friend.id, name: friend.who } : null;
     if (!page) return back;
-    const found = (by, x) => (by === 'loan' && !last && !page.bills.some((b) => b.id === 'd:' + x.id) ? null : { by: (by === 'card' || by === 'debt') && date < (x.seen || x.on) ? 'before' : by, id: x.id, name: x.name });
+    const found = (by, x) => (by === 'loan' && !last && !page.bills.some((b) => b.id === 'd:' + x.id) ? null : { by: (by === 'card' || by === 'debt') && date < (x.seen || x.on) ? 'before' : by, id: x.id, name: x.name, ...(by === 'bill' && Math.abs(paid - x.amount) >= 0.5 ? { was: x.amount } : {}) });
     const open = L.debts.filter((d) => d.limit || owed(d, date) > 0), kind = (d) => (d.pay && owed(d, date) > 0 ? 'loan' : d.limit ? 'card' : 'debt');
     const named = open.find((d) => holds(words, bare(d.name)) && (PAID.test(n) || holds(bare(d.name), words)));
     if (named) return found(kind(named), named);
     if (back) return back;
-    const fits = (x) => { const own = bare(x.name), a = holds(words, own), b = holds(own, words); return !!paid && (a || b) && paid <= x.amount * 1.35 && ((a && b) || paid >= x.amount * 0.65); };
-    const bill = (last ? billsOf(L, key) : page.bills.filter((b) => b.kind !== 'loan' && b.kind !== 'yearly')).find((b) => A_LOAN.test(plain(b.name)) === loan && (!cover || covers(b)) && fits(b));
+    const fits = (x, most = 1.35) => { const own = bare(x.name), a = holds(words, own), b = holds(own, words); return !!paid && (a || b) && paid <= x.amount * (a && b ? most : 1.35) && ((a && b) || paid >= x.amount * 0.65); }; // a bill by its own name can have gone up a lot
+    const bill = (last ? billsOf(L, key) : page.bills.filter((b) => b.kind !== 'loan' && b.kind !== 'yearly')).find((b) => A_LOAN.test(plain(b.name)) === loan && (!cover || covers(b)) && fits(b, 3));
     if (bill) return found('bill', bill);
     const ours = CAR_NAME.test(n), other = words.some((w) => w !== 'loan' && !/^financ/.test(w));
     if (loan && (ours || !other)) {
@@ -1248,7 +1395,7 @@
   function paysOf(L, p) {
     const m = L.months[p.key], { pay } = L.settings;
     const all = m && m.cheques ? [...Object.entries(m.stamps).map(([date, x]) => ({ date, came: x.came, stamped: true })), ...m.cheques.filter((c) => !c.stamped)]
-      : L.lean ? [] : paydaysIn(pay, p).map((date) => ({ date, came: pay.amount, move: toMove(L.settings, pay.amount, false) }));
+      : L.lean ? [] : paydaysIn(pay, p).map((date) => { const s = planOn(L.settings, date); return { date, came: s.pay.amount, move: toMove(s, s.pay.amount, false) }; });
     return all.map((c) => ({ ...c, on: payLands(pay, c.date) }));
   }
   const CLOSED_AT_MOST = 6; // days in a row, with room to spare
@@ -1265,7 +1412,7 @@
     const out = [], lines = new Set(L.entries.map((e) => e.id)), shared = new Map(L.friends.map((x) => [x.ref, x]));
     const between = (date, after, by) => (date > a.date || (date === a.date && after)) && (date < b.date || (date === b.date && by));
     const typed = (x) => between(x.date, !a.has.includes(x.id), !b.has || b.has.includes(x.id)), itself = (key, date, on = date) => inIt(b, key, date, on) && !inIt(a, key, date, on);
-    const add = (date, kind, name, n) => { if (n) out.push({ date, kind, name, amount: r2(n) }); };
+    const add = (date, kind, name, n, bill) => { if (n) out.push({ date, kind, name, amount: r2(n), ...(bill ? { bill } : {}) }); };
     for (const e of L.entries) {
       const x = shared.get(e.id);
       if (typed(e) && e.src !== 'savings' && !e.noCash && !(x && x.way === 'out') && !(e.debt && a.cards[e.debt] !== undefined)) add(e.date, 'line', e.note || catOf(e.cat).name, -(e.whole || e.amount));
@@ -1280,7 +1427,7 @@
       const m = L.months[p.key];
       for (const c of paysOf(L, p)) if (itself('pay', c.date, c.on)) add(c.on, 'pay', 'Pay', c.came); // stamped or not: a stamp only puts the amount right
       if (!m) continue;
-      for (const x of m.bills.filter(goesOut)) if (itself(x.id, billDay(x, p))) add(billDay(x, p), 'bill', x.name, -x.amount);
+      for (const x of m.bills.filter(goesOut)) if (itself(x.id, billDay(x, p))) add(billDay(x, p), 'bill', x.name, -x.amount, x.id);
       for (const d of L.debts) if (a.cards[d.id] === undefined && m.bills.some((x) => x.id === 'd:' + d.id)) for (const date of paidBefore(d, p)) if (itself(d.id, date)) add(date, 'loan', d.name, -d.pay.amount);
     }
     for (const x of loanLines(L, addDays(a.date, -CLOSED_AT_MOST), b.date)) if (!x.extra && a.cards[x.debt] === undefined && itself(x.debt, x.date)) add(x.date, 'loan', x.name, -x.paid);
@@ -1418,6 +1565,107 @@
     return { now: b.now, to, events, steps, savings: kept, day, nextDay, spend, end, low, out, hold, lasts, missing: L.bills.filter((x) => x.amount > 0 && !x.day).length };
   }
 
+  // ---------- what you own minus what you owe ----------
+  // A car loses 8 to 15% a year after its first one (Canadian Black Book, read December 2026). The careful end of that
+  // keeps the progress honest, and a value that is typed again counts from that day.
+  const CAR_LOSS = 0.15;
+  const thingNow = (x, day) => (x.car ? r2(x.value * (1 - CAR_LOSS) ** (Math.max(0, daysBetween(x.on, day)) / 365)) : x.value);
+  const addThing = (L, { name, value, car }, today) => { L.things.push({ id: uid(), name, value, car: !!car, on: today }); };
+  function changeThing(L, id, { name, value, car }, today) {
+    const x = L.things.find((y) => y.id === id);
+    if (value !== undefined) Object.assign(x, { value, on: today });
+    if (name !== undefined) x.name = name;
+    if (car !== undefined) x.car = car;
+  }
+  const dropThing = (L, id) => { L.things = L.things.filter((x) => x.id !== id); };
+
+  // Every part on its own, less than nothing when it is owed. On a card that is paid in full counts what was on it with
+  // the last balance: what was bought since then is off the account already.
+  function worthParts(L, today) {
+    const bank = bankNow(L, today), said = bank && bank.now !== null ? L.bank.at(-1).cards : {}, friends = openFriends(L), of = (way) => sum(friends.filter((x) => x.way === way), (x) => x.left);
+    const out = { savings: savings(L), opening: L.settings.opening || 0, invest: L.invest.value, back: of('back'), out: -of('out') };
+    if (bank && bank.now !== null) out.bank = bank.now;
+    for (const x of L.things) out['t:' + x.id] = thingNow(x, today);
+    for (const d of L.debts) out['d:' + d.id] = -(d.full && said[d.id] !== undefined ? said[d.id] : owed(d, today)) || 0;
+    return out;
+  }
+  // The page of a day: every day for five weeks, then the last one of each month, and always the very first. `fresh` is
+  // what a part was worth when it was written down, on the day that happened.
+  function noteDay(L, today) {
+    ensureMonth(L, today);
+    const list = L.worth.filter((x) => x.on < today), near = addDays(today, -35), parts = worthParts(L, today), last = list.at(-1), same = L.worth.find((x) => x.on === today), fresh = {};
+    if (last) for (const id of Object.keys(parts)) if (last.parts[id] === undefined) fresh[id] = same && same.fresh && same.fresh[id] !== undefined ? same.fresh[id] : parts[id];
+    L.worth = [...list.filter((x, i) => i === 0 || x.on >= near || !list[i + 1] || list[i + 1].on.slice(0, 7) !== x.on.slice(0, 7)), { on: today, parts, ...(Object.keys(fresh).length ? { fresh } : {}) }];
+  }
+  // What changed from one page to the next. A part that is new says nothing about the time before it was written down, so
+  // it is no gain and no loss. The same goes for savings and investments that were typed late.
+  function worthChange(L, a, b) {
+    const out = {}, invested = sum(L.savings.filter((x) => x.kind === 'invest' && x.date > a.on && x.date <= b.on), amount);
+    for (const [id, n] of Object.entries(b.parts)) {
+      const was = a.parts[id] === undefined ? (b.fresh || {})[id] : a.parts[id];
+      if (id === 'opening' || was === undefined) continue;
+      out[id] = r2(id === 'savings' && !a.parts.opening ? n - was - b.parts.opening : id === 'invest' && !was ? Math.min(n, invested) : n - was);
+    }
+    return out;
+  }
+  // `since` compares with the same day a month ago, because then rent and pay are in it as often, or else with the first
+  // day. It counts what is still in the ledger, page by page. `points` go back from today, so what was written down late
+  // lifts the whole line and makes no jump in it.
+  function worthView(L, today) {
+    const parts = worthParts(L, today), all = [...L.worth.filter((x) => x.on < today), { on: today, parts, fresh: (L.worth.find((x) => x.on === today) || {}).fresh }], end = all.length - 1, total = sum(Object.entries(parts).filter(([id]) => id !== 'opening'), ([, n]) => n);
+    const names = { bank: 'Everyday account', savings: 'Savings account', invest: 'Investments', back: 'Friends owe you', out: 'You owe friends' }, find = (id) => ((id.startsWith('t:') ? L.things : L.debts).find((x) => x.id === id.slice(2)) || {}).name;
+    const name = (id) => names[id] || find(id), order = ['bank', 'savings', 'invest', ...L.things.map((x) => 't:' + x.id), 'back', ...L.debts.map((d) => 'd:' + d.id), 'out'], list = order.filter((id) => parts[id]).map((id) => ({ id, name: name(id), n: parts[id] }));
+    const steps = all.slice(1).map((x, i) => worthChange(L, all[i], x)), gain = (from, to = end) => order.map((id) => ({ id, name: name(id), n: sum(steps.slice(from, to), (x) => x[id] || 0) })).filter((x) => x.n), whole = (x) => sum(x, (y) => y.n);
+    const month = addMonths(today, -1), at = Math.max(0, all.findLastIndex((x) => x.on <= month)), marks = all.map((_, i) => i).filter((i) => i === 0 || i === end || (all[i + 1].on.slice(0, 7) !== all[i].on.slice(0, 7) && all[i].on.slice(0, 7) < today.slice(0, 7)));
+    const points = [{ date: today, value: total }];
+    for (let k = marks.length - 2; k >= 0; k--) points.unshift({ date: all[marks[k]].on, value: r2(points[0].value - whole(gain(marks[k], marks[k + 1]))) });
+    return {
+      total, bank: parts.bank !== undefined, points,
+      own: list.filter((x) => x.n > 0), owe: list.filter((x) => x.n < 0).map((x) => ({ ...x, n: -x.n, name: x.id === 'bank' || x.id === 'savings' ? `${x.name}, overdrawn` : x.name })),
+      since: end ? { date: all[at].on, change: whole(gain(at)), parts: gain(at) } : null, start: at ? { date: all[0].on, change: whole(gain(0)) } : null,
+    };
+  }
+  // Where it goes with the plan as it is: loans paid on their days and the savings moved on every payday, with the everyday
+  // account where it is now. `over` is the month it is no longer below zero.
+  function worthAhead(L, today, total = worthView(L, today).total) {
+    if (L.lean) return null;
+    const { aside, freed } = goals(L, today), of = together(L, today).of, debts = openDebts(L, today).filter((d) => of[d.id]).map((d) => ({ now: owed(d, today), lines: of[d.id].lines })), cars = L.things.filter((x) => x.car);
+    const at = (m) => { const date = addMonths(today, m), left = (d) => { const x = d.lines.findLast((l) => l.date <= date); return x ? x.left : d.now; }; return { date, value: Math.round(total + aside * m + (freed ? freed.n * Math.max(0, m - freed.from) : 0) + sum(debts, (d) => d.now - left(d)) - sum(cars, (x) => thingNow(x, today) - thingNow(x, date))) }; };
+    let over = null;
+    if (total < 0) for (let m = 1; m <= 240 && !over; m++) if (at(m).value >= 0) over = at(m).date.slice(0, 7);
+    return { year: at(12), over };
+  }
+
+  // ---------- a finished month next to your usual ones ----------
+  // Usual is the average of the full months before it, three at most. A short first page, a month that was hardly
+  // written and one without an income say nothing about that.
+  const LEAST_DAYS = 8;
+  const spending = (L, key) => { const p = shiftPeriod(key, 0); return L.entries.filter(within(p.start, p.end)).filter((e) => !e.src && e.cat !== 'debt'); };
+  function tells(L, key) {
+    const m = L.months[key], p = shiftPeriod(key, 0);
+    if (!m || m.lean || m.from > p.start || !Object.keys(L.months).some((k) => k > key)) return false;
+    return new Set([...L.entries.map((e) => e.date), ...L.quiet].filter((d) => d >= p.start && d <= p.end)).size >= LEAST_DAYS;
+  }
+  function lookBack(L, key) {
+    const usual = Object.keys(L.months).filter((k) => k < key && tells(L, k)).sort().slice(-3);
+    if (usual.length < 2 || !tells(L, key)) return null;
+    const mine = spending(L, key), kinds = (list) => new Map(byCategory(list).map((c) => [c.id, c.total])), now = kinds(mine), before = usual.map((k) => kinds(spending(L, k)));
+    const list = [...new Set([now, ...before].flatMap((m) => [...m.keys()]))].map((id) => { const n = now.get(id) || 0, u = r2(sum(before, (m) => m.get(id) || 0) / before.length); return { id, name: catOf(id).name, now: n, usual: u, diff: r2(n - u) }; });
+    const tellsMuch = list.filter((x) => Math.abs(x.diff) >= Math.max(10, x.usual * 0.1)).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+    const big = (x) => { const [a, b] = mine.filter((e) => e.cat === x.id).sort((c, d) => d.amount - c.amount); return a.amount >= x.diff / 2 && (!b || a.amount >= 2 * b.amount) ? { note: a.note || x.name, amount: a.amount } : null; };
+    const own = (k) => L.months[k].bills.filter(goesOut), [old, page] = [usual.at(-1), key].map(own), of = (bills, id) => (bills.find((b) => b.id === id) || { amount: 0 }).amount;
+    return {
+      key, usual, total: { now: sum(list, (x) => x.now), usual: sum(list, (x) => x.usual), diff: sum(list, (x) => x.diff) },
+      up: tellsMuch.filter((x) => x.diff > 0).map((x) => ({ ...x, big: big(x) })), down: tellsMuch.filter((x) => x.diff < 0),
+      bills: [...page, ...old.filter((b) => !page.some((x) => x.id === b.id))].map((b) => ({ name: b.name, was: of(old, b.id), now: of(page, b.id) })).filter((b) => b.was !== b.now).sort((a, b) => b.now - b.was - (a.now - a.was)),
+    };
+  }
+  // The first day there is one to look at, as far as that can be known now. Null when there is one already.
+  function lookFrom(L, today) {
+    const have = Object.keys(L.months).filter((k) => tells(L, k)).length, now = periodOf(today);
+    return have >= 3 ? null : shiftPeriod(now.key, 3 - have + (L.months[now.key].from > now.start ? 1 : 0)).start;
+  }
+
   // How much of the pay `c` can go to savings: the plan, or less when the account needs it before the next pay.
   function spare(L, c, today) {
     const x = bankAhead(L, today), e = x && x.events.find((y) => y.ref === c.date);
@@ -1503,16 +1751,18 @@
   }
 
   // FHSA money comes off taxable income, so each year's contribution brings a refund the next spring.
-  function homeSavings({ have, monthly, months, growth, fhsa, marginal, fhsaUsed }) {
+  // `freed` comes on top once a loan is paid off.
+  function homeSavings({ have, monthly, months, growth, fhsa, marginal, fhsaUsed, freed }) {
     const g = Math.pow(1 + growth / 100, 1 / 12);
-    let total = have, refunds = 0, year = 0, life = fhsaUsed;
+    let total = have, refunds = 0, year = 0, life = fhsaUsed, saved = have;
     for (let m = 1; m <= months; m++) {
-      total = total * g + monthly;
-      const into = fhsa ? Math.max(0, Math.min(monthly, HOME.fhsaYear - year, HOME.fhsaLife - life)) : 0;
+      const now = monthly + (freed && m > freed.from ? freed.n : 0);
+      total = total * g + now; saved += now;
+      const into = fhsa ? Math.max(0, Math.min(now, HOME.fhsaYear - year, HOME.fhsaLife - life)) : 0;
       year += into; life += into;
       if (m % 12 === 0 || m === months) { const back = year * marginal / 100; refunds += back; total += back; year = 0; }
     }
-    return { saved: r2(have + monthly * months), refunds: r2(refunds), total: r2(total) };
+    return { saved: r2(saved), refunds: r2(refunds), total: r2(total) };
   }
   function homeMonthly(q) {
     const need = q.price * (q.downPct / 100 + HOME.closing);
@@ -1552,34 +1802,64 @@
   function yearAside(L, today) {
     const s = L.settings, n = usualCheques(s.pay), key = periodOf(today).key;
     let total = 0;
-    for (let i = 1; i <= 12; i++) paydaysIn(s.pay, shiftPeriod(key, i)).forEach((d, at) => { total += toMove(s, s.pay.amount, at >= n); });
+    for (let i = 1; i <= 12; i++) paydaysIn(s.pay, shiftPeriod(key, i)).forEach((d, at) => { const x = planOn(s, d); total += toMove(x, x.pay.amount, at >= n); });
     return total;
   }
 
   // ---------- the goals, read together from one ledger ----------
   const MARGINAL = 30; // about what the FHSA gives back per $100 on a middle income
-  function goals(L, today) {
-    const S = L.settings, H = L.home, G = L.goal, n = usualCheques(S.pay);
-    const cashNow = savings(L), have = r2(cashNow + L.invest.value), age = ageOn(G, today);
-    const living = livingOf(L), aside = r2(yearAside(L, today) / 12);
-    const rent = sum(L.bills.filter((b) => /rent/i.test(b.name)), amount);
+  // They are about later, so a raise that is on its way counts as if it was there.
+  function withRaise(L, today) {
+    if (!L.settings.pay.next) return L;
+    const X = structuredClone(L);
+    startRaise(X, today);
+    return X;
+  }
+  // A loan ends. After the last payment the same money can go to the savings, which is what Hachibu offers then: `n` a
+  // month, from `from` months on. Null when there is no end, or when you don't want that counted.
+  function freedBy(L, today, open, { end }, days) {
+    const loans = open.filter((d) => d.pay);
+    return L.goal.keep && loans.length && end ? { n: r2(aMonth(loans.map((d) => [d.pay.amount + d.plus, d.pay.every])) - days), end, from: Math.ceil(daysBetween(today, end) / 30.4375) } : null;
+  }
+  function basis(L, today, days = 0) {
+    const cashNow = savings(L), open = openDebts(L, today), way = together(L, today);
+    return { cashNow, have: r2(cashNow + L.invest.value), living: livingOf(L), aside: r2(yearAside(L, today) / 12), open, route: way.of, freed: freedBy(L, today, open, way, days) };
+  }
+  // What the savings and a lender would allow for a home in `months` months.
+  function homeIn(L, today, { have, living, aside, open, route, freed }, months) {
+    const H = L.home, q = { have, months, growth: H.growth, fhsa: H.fhsa, marginal: MARGINAL, fhsaUsed: H.fhsaUsed, freed };
+    const saved = homeSavings({ ...q, monthly: aside }), cushion = r2(living * 3), forHome = Math.max(0, saved.total - cushion);
+    const buyDay = shiftPeriod(today.slice(0, 7), months).start, gone = open.filter((d) => route[d.id] && route[d.id].end && route[d.id].end < buyDay);
+    const debts = sum(open.filter((d) => !gone.includes(d)), (d) => (!d.limit && loanMonthly(d)) || Math.max(owed(d, today) * 0.03, 10)); // lenders count a loan's payment, and 3% of a card's balance
+    const q2 = { gross: H.gross, savings: forHome, rate: H.rate, years: H.years, partner: H.partner };
+    return { q, saved, cushion, forHome, buyDay, gone, debts, q2, reach: homeReach({ ...q2, debts }) };
+  }
+  // The first month a home of this price is within reach. Null when that never comes on this salary.
+  function homeWhen(L, today, price, days) {
+    const b = basis(L, today, days), ok = (m) => homeIn(L, today, b, m).reach.price >= price;
+    let lo = 1, hi = 480;
+    if (!ok(hi)) return null;
+    while (lo < hi) { const mid = Math.floor((lo + hi) / 2); if (ok(mid)) hi = mid; else lo = mid + 1; }
+    return shiftPeriod(today.slice(0, 7), lo).key;
+  }
+  // `days` is what a change took out of the money for the days: that part of the `rent` or of a `loan` goes back to them when it
+  // ends, so it brings nothing for later.
+  function goals(ledger, today, days = { rent: 0, loan: 0 }) {
+    const L = withRaise(ledger, today), H = L.home, G = L.goal, b = basis(L, today, days.loan), { cashNow, have, living, aside, freed } = b, age = ageOn(G, today);
+    const rent = r2(sum(L.bills.filter((x) => /rent/i.test(x.name)), amount) - days.rent);
 
     const homeAge = Math.max(H.age, Math.ceil(age)), homeYear = Number(G.on.slice(0, 4)) + homeAge - G.age, months = Math.max(1, Math.round((homeAge - age) * 12));
-    const q = { have, months, growth: H.growth, fhsa: H.fhsa, marginal: MARGINAL, fhsaUsed: H.fhsaUsed };
-    const saved = homeSavings({ ...q, monthly: aside }), cushion = r2(living * 3), forHome = Math.max(0, saved.total - cushion);
-    const buyDay = shiftPeriod(today.slice(0, 7), months).start, open = openDebts(L, today), route = together(L, today).of, gone = open.filter((d) => route[d.id] && route[d.id].end && route[d.id].end < buyDay);
-    const debts = sum(open.filter((d) => !gone.includes(d)), (d) => (!d.limit && loanMonthly(d)) || Math.max(owed(d, today) * 0.03, 10)); // lenders count a loan's payment, and 3% of a card's balance
-    const q2 = { gross: H.gross, savings: forHome, rate: H.rate, years: H.years, partner: H.partner }, reach = homeReach({ ...q2, debts }), drag = debts ? homeReach({ ...q2, debts: 0 }).price - reach.price : 0;
+    const { q, saved, cushion, forHome, buyDay, gone, debts, q2, reach } = homeIn(L, today, b, months), drag = debts ? homeReach({ ...q2, debts: 0 }).price - reach.price : 0;
     const score = L.credit.scores.at(-1), credit = score ? { score: score.score, short: Math.max(0, INSURED - score.score) } : null;
     const price = H.price || reach.price, closing = Math.round(price * HOME.closing);
     const down = Math.min(price, Math.max(minDown(price), forHome - closing));
     const cost = homeCosts({ price, down, rate: H.rate, years: H.years });
     const own = cost.payment + cost.taxMonthly + cost.heat + price * HOME.repairs / 12;
     const share = H.gross ? H.gross / (H.gross + H.partner) : 1, mine = Math.round(own * share);
-    const extra = mine - Math.round(rent), after = Math.round(aside) - extra;
+    const extra = mine - Math.round(rent), after = Math.round(aside + (freed && freed.end < buyDay ? freed.n : 0)) - extra;
 
     const buying = H.on && price > 0, start = Math.max(homeAge, age), payment = Math.round(cost.payment * share);
-    const events = [...G.events, ...(buying ? [
+    const events = [...G.events, ...(freed ? [{ name: 'Loans are paid', age: age + freed.from / 12, once: 0, monthly: -freed.n, years: null }] : []), ...(buying ? [
       { name: 'FHSA refunds', age, once: 0, monthly: -saved.refunds / months, years: months / 12 },
       { name: 'Mortgage', age: start, once: down + closing, monthly: payment, years: H.years },
       { name: 'Upkeep instead of rent', age: start, once: 0, monthly: mine - payment - rent, years: null },
@@ -1588,7 +1868,62 @@
       age, have, living, income: r2(living + aside), real: G.real, draw: G.free >= 60 ? 4 : 3.5, later: G.later, raise: G.raise,
       pension: G.pension, wait: buying ? { until: start, real: H.growth } : null, events,
     };
-    return { age, have, cashNow, living, aside, rent, homeAge, homeYear, months, q, saved, cushion, forHome, reach, debts, drag, gone, price, closing, down, cost, own, share, mine, extra, after, plan, free: freedom(plan), credit };
+    return { age, have, cashNow, living, aside, freed, gross: H.gross, rent, homeAge, homeYear, months, q, saved, cushion, forHome, reach, debts, drag, gone, price, closing, down, cost, own, share, mine, extra, after, plan, free: freedom(plan), credit };
+  }
+
+  // ---------- try a change first ----------
+  // A usual month with everything that is known now, and where it leads: what is left for the days, the last day of the
+  // loans, the month a home is within reach, and the age work becomes optional.
+  const carCover = (L) => { const b = L.bills.find(covers), y = L.yearly.find(covers); return b ? b.amount : y ? r2(y.amount / y.every) : 0; };
+  const billsMonth = (L, today) => r2(sum(L.bills, (b) => (b.next || b).amount) + sum(L.yearly, (y) => y.amount / y.every) + aMonth(openDebts(L, today).filter((d) => d.pay).map((d) => [d.pay.amount + d.plus, d.pay.every])));
+  // The home is the same one before and after: bought at the age you planned, or later when it takes longer.
+  function outlook(ledger, today, price, days = { rent: 0, loan: 0 }) {
+    const L = withRaise(ledger, today), s = L.settings, n = usualCheques(s.pay), aside = n * toMove(s, s.pay.amount, false), bills = billsMonth(L, today), { end, interest } = together(L, today), g = goals(L, today, days);
+    const month = { pay: s.pay.amount, aside, bills, left: r2(n * s.pay.amount - aside - bills), end, interest: interest || 0 };
+    if (!L.home.on || !L.home.gross) return { ...month, home: null, free: g.free.age };
+    const of = price || L.home.price || g.reach.price, by = homeWhen(L, today, of, days.loan), at = by ? Math.max(g.homeAge, ageOn(L.goal, by + '-01')) : g.homeAge;
+    return { ...month, home: { reach: g.reach.price, price: of, by }, free: goals({ ...L, home: { ...L.home, price: of, age: at } }, today, days).free.age };
+  }
+  // What `n` a month less for savings makes of the percent, as near as whole percents come.
+  const lessAside = (s, n) => Math.min(70, Math.max(5, Math.round(s.savePct - n / s.livingBase * 100)));
+  const rentBill = (L) => L.bills.find((b) => priceKind(b) === 'rent');
+  function useRent(L, { amount: n, from, out }, today) {
+    const b = rentBill(L), s = L.settings, less = out === 'savings' ? s.savePct - lessAside(s, n - (b ? b.amount : 0)) : 0;
+    changeBill(L, b && b.id, { ...(b ? {} : { name: 'Rent', kind: 'bill', used: true }), amount: n, from, less }, today);
+  }
+  const loanPayment = (loan, rate, months) => { const i = rate / 1200; return i ? loan * i / (1 - Math.pow(1 + i, -months)) : loan / months; };
+  const CHANGES = {
+    raise: (X, change, today) => { useRaise(X, change, today); return {}; },
+    rent: (X, change, today) => { useRent(X, { ...change, from: periodOf(today).key }, today); return { pct: X.settings.savePct }; },
+    // `tag` is the price before tax. A dealer takes what a trade-in is worth off before the tax, and what is still owed on
+    // it goes on top of the new loan. Money down comes out of the savings.
+    car: (X, { tag, trade, worth, down, rate, years, insurance: cover, out }, today) => {
+      const before = billsMonth(X, today), old = trade ? X.debts.filter((d) => isCar(d) && owed(d, today) > 0) : [], left = sum(old, (d) => payoffToday(d, today)), rest = r2(tag - (trade ? worth : 0));
+      const price = rest > 0 ? withTax(rest, X.settings.province) : rest, need = r2(price + left - down), loan = Math.max(0, need), back = Math.max(0, r2(-need));
+      X.debts = X.debts.filter((d) => !old.includes(d));
+      X.settings.opening = r2(X.settings.opening - down + back);
+      let pay = 0, end = null, interest = 0;
+      if (loan) { // the lender counts by the month and the ledger by the day, so a few cents can be left at the end
+        pay = Math.ceil(loanPayment(loan, rate, years * 12) * 100) / 100;
+        const id = addDebt(X, { name: 'Another car', balance: loan, rate, pay: { every: 'month', amount: pay, date: null, days: [Number(today.slice(8))] }, car: true }, today), d = X.debts.find((y) => y.id === id);
+        for (let i = 0; i < 40 && forecast(d, today).payments > years * 12; i++) d.pay.amount = r2(d.pay.amount + 0.05);
+        ({ end, interest } = forecast(d, today)); pay = d.pay.amount;
+      }
+      const b = X.bills.find(covers), y = X.yearly.find(covers);
+      if (b) b.amount = cover; else if (y) y.amount = r2(cover * y.every); else if (cover) X.bills.push({ id: uid(), name: 'Car insurance', amount: cover, kind: 'bill', used: true });
+      const more = r2(billsMonth(X, today) - before), rise = r2(pay - sum(old, (d) => aMonth([[d.pay ? d.pay.amount + d.plus : 0, d.pay ? d.pay.every : 'month']])));
+      if (out === 'savings') X.settings.savePct = lessAside(X.settings, more);
+      return { price, owed: left, under: trade ? Math.max(0, r2(left - worth)) : 0, loan, back, pay, end, interest, more, rise, pct: X.settings.savePct };
+    },
+  };
+  // `before` and `after`, and what is worth knowing about the change itself. The ledger stays as it is.
+  function tryOut(ledger, change, today) {
+    const L = structuredClone(ledger), X = structuredClone(ledger);
+    if (change.type === 'raise') dropRaise(L, today); // one that waits already is not how it is now
+    const said = CHANGES[change.type](X, change, today), before = outlook(L, today);
+    ensureMonth(X, today);
+    const price = before.home && before.home.price, after = outlook(X, today, price), gone = r2(before.left - after.left); // what the days give up
+    return { ...said, before, after: change.type === 'raise' || !gone ? after : outlook(X, today, price, change.type === 'rent' ? { rent: gone, loan: 0 } : { rent: 0, loan: said.loan ? Math.min(gone, said.rise) : 0 }) };
   }
 
   // ---------- what Apple Pay wrote down ----------
@@ -1699,12 +2034,16 @@
     if (!m || !m.opened) return { id: 'open' };
     const pay = duePaydays(L, today)[0];
     if (pay) return { id: 'payday', cheque: pay };
+    const rise = billRises(L, today)[0];
+    if (rise) return { id: 'rise', rise };
     const want = dueWants(L, today)[0];
     if (want) return { id: 'want', want };
     const debt = L.debts.find((d) => !d.done && !d.full && !owed(d, today));
     if (debt) return { id: 'freed', debt };
     const card = statementStep(L, today);
     if (card) return card;
+    const again = renewals(L, today)[0];
+    if (again) return { id: 'renew', item: again };
     const blank = blankDays(L, today);
     if (blank >= 3) return { id: 'catchup', days: blank, from: addDays(today, -blank) };
     if (blank) return { id: 'yesterday', date: addDays(today, -1) };
@@ -1715,6 +2054,8 @@
     if (!isWritten(L, today)) return { id: 'write' };
     if (scoreDue(L, today)) return { id: 'score', last: L.credit.scores.at(-1) };
     if (L.craft.name && !L.craft.log[today]) return { id: 'craft' };
+    const list = L.renewLater > today ? [] : renewAsk(L);
+    if (list.length) return { id: 'renewAsk', list };
     return { id: 'done' };
   }
 
@@ -1728,6 +2069,8 @@
     owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
     readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, sameCover, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
-    TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, yearAside, isWritten, habits, copyDue, nextStep,
+    CAR_LOSS, thingNow, addThing, changeThing, dropThing, noteDay, worthView, worthAhead, lookBack, lookFrom,
+    priceKind, rentRule, comparable, onceMore, billIsNow, billRises, riseSeen, gapBills, billWasMore, renewals, renewAsk, setRenew, renewLater, renewed,
+    TOPICS, emergency, tipCheck, fallSize, project, craftStats, raisePlan, planRaise, useRaise, dropRaise, setPlus, tryOut, useRent, rentBill, carCover, comingPaydays, changePlan, planOn, yearAside, isWritten, habits, copyDue, nextStep,
   };
 });

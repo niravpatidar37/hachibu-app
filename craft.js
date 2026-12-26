@@ -22,17 +22,7 @@ function practicePart(L) {
 }
 
 function raisePart(L) {
-  const S = L.settings, n = moneyBox(0, { placeholder: C.money(round(S.pay.amount * 1.1)).digits }), out = h('div', { class: 'stack', 'aria-live': 'polite' });
-  let share = 0;
-  const pick = choices([[0, 'None of it'], [10, 'A tenth'], [25, 'A quarter'], [50, 'Half']], 0, (x) => { share = x; show(); }, 'How much of the raise goes into your life');
-  const show = () => {
-    const a = C.parseAmount(n.input.value);
-    if (!a) { put(out); return; }
-    if (a <= S.pay.amount) { put(out, h('p', { class: 'sub' }, `That is not above today’s ${cashText(S.pay.amount)}.`)); return; }
-    const r = C.raisePlan(L, a, share);
-    put(out, h('p', null, 'You would live on ', cash(round(r.limit)), r.lifestyle ? [' a month, ', cash(round(r.lifestyle)), ' more than now,'] : ' a month, same as now,', ' and set aside ', h('span', { class: 'mark' }, cash(round(r.more)), ' more'), ' every month. In ten years that alone is ', cash(C.project(r.more, 10, 5).total), ' at 5% a year.'),
-      h('button', { type: 'button', class: 'go', onclick: () => change((X) => { X.settings.livingBase = r.livingBase; X.settings.pay.amount = a; }, 'The raise is working for you now.') }, 'My cheque is this now'));
-  };
-  n.input.addEventListener('input', show);
-  return part('Got a raise?', h('p', { class: 'sub' }, 'The easiest saving there is: money you never got used to.'), h('div', { class: 'stack', style: 'margin-top:14px' }, field('New paycheque, after tax', n, `Today it is ${cashText(S.pay.amount)}.`), h('div', { class: 'field' }, h('span', null, 'How much of it goes into your life?'), pick), out));
+  const { next } = L.settings.pay;
+  return part('Got a raise?', h('p', { class: 'sub' }, 'The easiest saving there is: money you never got used to.'), next && h('p', null, `From ${fullDay(next.from)} your pay is `, cash(next.amount), '.'),
+    h('div', { class: 'line', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'go', onclick: () => tryCard('raise') }, next ? 'Look at it again' : 'See what it does'), next && callOff()));
 }

@@ -16,19 +16,20 @@ function otherCard() {
     item('Something for the car', 'Gas, an oil change, brakes, tires, a repair', () => carCard()),
     item('An emergency', 'Pay it from savings, so the month survives', emergencyCard),
     L.lean ? item('I’m earning again', 'Bring back paydays and the plan', leanCard) : item('I lost income, or I’m on leave', 'Layoff, parental leave, illness, studies', leanCard),
-    item('My pay changed', 'A raise, a new job, different paydays', () => openSettings()),
+    item('I got a raise or a new job', 'See what it does first. It starts on the payday you pick', () => tryCard('raise')),
+    item('My paydays changed', 'Other days, or a smaller pay', () => openSettings()),
     item('A cost that comes once a year', 'Winter tires, gifts, a flight home', () => yearlyCard())));
 }
 
 // Every part of the app and where it lives, so nothing has to be searched for.
 const WHERE = [
   ['Every day', [['What is left for today', () => go('today')], ['Write down what you spent, today or earlier', () => go('today', 'write')], ['Payments with Apple Pay', () => tapsCard()], ['Shared with friends', friendsCard], ['The next thing to do', () => go('today', 'next')], ['Money in, a refund, an emergency, lost income', otherCard], ['The month as a stamp card', () => go('today', 'stamps')], ['The seven habits', () => go('today', 'habits')]]],
-  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['In the bank, and if it lasts', () => go('ledger', 'bank')], ['Type my bank balance', () => bankCard()], ['Move money to or from savings', () => overCard()], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
+  ['The month', [['Four questions', openMonth], ['Where it went', () => go('ledger', 'where')], ['What rose and what fell', () => go('ledger', 'back')], ['In the bank, and if it lasts', () => go('ledger', 'bank')], ['Type my bank balance', () => bankCard()], ['Move money to or from savings', () => overCard()], ['Bills: add, change, cancel', () => go('ledger', 'bills')], ['When bills renew', () => renewMonths()], ['Costs that come once a year', () => go('ledger', 'yearly')], ['One small step', () => go('ledger', 'kaizen')]]],
   ['Debt', [['What you owe', () => go('ledger', 'debts')], ['What each payment does', () => go('ledger', 'each')], ['Change or remove a debt', () => go('ledger', 'each')], ['Every payment to the last one', () => go('ledger', 'years')], ['Four Japanese ways to be done sooner', () => go('ledger', 'sooner')], ['Before you send extra', () => go('ledger', 'rules')]]],
   ['Credit score', [['Where it stands', () => go('ledger', 'credit')], ['The plan to lift it', () => go('ledger', 'plan')], ['Your cards', () => go('ledger', 'cards')], ['What else can help', () => go('ledger', 'also')]]],
   ['Car', [['Gas, oil, brakes: each on its own', () => go('ledger', 'car')], ['What it needs next', () => go('ledger', 'service')], ['How much gas it uses', () => go('ledger', 'fuel')], ['Write a car cost', () => carCard()]]],
   ['Before you buy', [['Repair it, wait, or let it go', () => go('wants')], ['What you didn’t spend', () => go('wants', 'kept')], ['Sell what you don’t use', () => go('wants', 'sold')]]],
-  ['Goals', [['A first home', () => go('goals', 'home')], ['Stop working', () => go('goals', 'free')], ['Where the next dollar goes', () => go('goals', 'order')], ['Understand it before you invest', () => go('goals', 'shoshin')], ['When markets fall', () => go('goals', 'gaman')], ['Your craft, and a raise', () => go('craft')]]],
+  ['Goals', [['What you own minus what you owe', () => go('goals', 'worth')], ['Try a raise, a rent or a car first', () => go('goals', 'try')], ['A first home', () => go('goals', 'home')], ['Stop working', () => go('goals', 'free')], ['Where the next dollar goes', () => go('goals', 'order')], ['Understand it before you invest', () => go('goals', 'shoshin')], ['When markets fall', () => go('goals', 'gaman')], ['Your craft, and a raise', () => go('craft')]]],
   ['Your ledger', [['Pay, raise, percent to save', () => openSettings()], ['Colours and dark mode', () => openSettings('Colours')], ['Passcode', () => openSettings('Passcode')], ['Save or restore a copy', () => openSettings('Your data')], ['How new versions arrive', () => openSettings('New versions')], ['What Hachibu means', nameCard]]],
 ];
 function whereCard() {
@@ -141,7 +142,7 @@ function openMonth() {
   const show = () => { const t = trial(); put(out, 'Set aside ', cash(t.setAside), ', live on ', cash(t.limit), '. After bills that is ', t.pot > 0 ? h('span', { class: 'mark' }, cash(t.usualDay), ' a day') : h('span', { class: 'mark' }, 'nothing left for the days'), '.'); };
   show();
   openCard(monthName(v.key), [
-    old && h('p', { class: 'sub' }, `${monthName(last, { month: 'long' })}: ${cashText(old.moved)} set aside, ${old.left >= 0 ? cashText(old.left) + ' to spare' : cashText(-old.left) + ' past the line'}.${kept ? (kept.state === 'kept' ? ' You kept your small step.' : ' The small step slipped, and that is fine.') : ''}`),
+    old && h('p', { class: 'sub' }, `${monthName(last, { month: 'long' })}: ${cashText(old.moved)} set aside, ${old.left >= 0 ? cashText(old.left) + ' to spare' : cashText(-old.left) + ' past the line'}.${kept ? (kept.state === 'kept' ? ' You kept your small step.' : ' The small step slipped, and that is fine.') : ''}`), backText(L, last),
     form(() => {
       const t = bills.map((x) => x.box.read(true));
       if (t.includes(null)) return;

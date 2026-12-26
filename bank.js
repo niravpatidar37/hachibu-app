@@ -99,8 +99,14 @@ function gapPart(b) {
       less && b.paid > 0 && ` You also paid ${cashText(b.paid)} on a card for things you wrote earlier. If you bought them before the last balance, that is it, and nothing is missing.`),
     h('div', { class: 'line' }, over && h('button', { type: 'button', class: 'go', onclick: () => change((X) => C.wentOver(X, App.today), `${cashText(Math.abs(b.over))} went ${less ? 'into' : 'out of'} your savings account.`) }, less ? 'It went to savings' : 'It came from savings'),
       less ? h('button', { type: 'button', class: over ? 'alt' : 'go', onclick: () => gapCard(b) }, 'Write what it was') : h('button', { type: 'button', class: 'alt', onclick: () => moneyInCard({ on: b.on, n: b.off }) }, 'Money came in'),
+      less && C.gapBills(App.state()).length > 0 && h('button', { type: 'button', class: 'alt', onclick: gapBillsCard }, 'A bill went up'),
       less && App.state().taps.last && h('button', { type: 'button', class: 'alt', onclick: tapsCard }, 'Bring in Apple Pay'),
       h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => { X.bank.at(-1).ok = true; }) }, 'Leave it')));
+}
+// A bill that costs more than it says here is the quiet kind of gap, so the ones that went out in between are named.
+function gapBillsCard() {
+  const L = App.state();
+  openCard('Which bill went up?', [h('p', { class: 'sub' }, 'These went out since the last balance. Your bank’s app shows what each one really was.'), h('ul', { class: 'rows' }, C.gapBills(L).map((x) => cardRow(x.name, `${cashText(L.bills.find((b) => b.id === x.id).amount)} until now`, () => { closeCard(); change((X) => C.billWasMore(X, x.id, App.today), `${x.name} is ${cashText(x.now)} now, and the balance matches.`); }, h('span', null, cash(x.now), h('span', { class: 'tag' }, 'now')))))], true);
 }
 function gapCard(b) {
   const most = -b.off, n = moneyBox(most), said = h('small', { class: 'oops', role: 'alert' }), kind = h('select', { onchange: () => { kind.told = true; } }, C.CATS.filter((c) => c.id !== 'debt').map((c) => h('option', { value: c.id, selected: c.id === 'forgotten' }, c.name)));

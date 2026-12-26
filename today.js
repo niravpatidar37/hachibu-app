@@ -14,7 +14,7 @@ function glancePart(L) {
   const v = C.debtsView(L, App.today), s_ = C.creditView(L, App.today), now = C.carView(L, App.today).now, item = C.serviceBook(L, App.today)[0];
   const tap = (name, text, right, f) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, name), h('span', { class: 'sub small', style: 'display:block' }, text)), right)), line = (name, text, right, anchor) => tap(name, text, right, () => go('ledger', anchor));
   const start = (text) => h('span', { class: 'sub' }, text), open = C.openFriends(L), of = (way) => C.sum(open.filter((x) => x.way === way), (x) => x.left);
-  const b = C.bankNow(L, App.today), x = b && C.bankAhead(L, App.today);
+  const b = C.bankNow(L, App.today), x = b && C.bankAhead(L, App.today), w = C.worthView(L, App.today);
   const moved = b ? b.moves.filter((e) => e.date === App.today && ['pay', 'bill', 'loan'].includes(e.kind)) : [], gone = moved.filter((e) => e.kind !== 'pay'); // what went by itself today
   const went = moved.length > 0 && `${[moved.length > gone.length && 'your pay came in', gone.length > 1 ? `${gone.length} bills went out` : gone.length && `${gone[0].name} went out`].filter(Boolean).join(', ')} today`;
   return partAt('glance', 'At a glance', h('ul', { class: 'rows' },
@@ -22,6 +22,7 @@ function glancePart(L) {
       : line('Bank account', x && x.out ? h('span', { class: 'mark' }, x.out === App.today ? 'short today' : `runs short around ${shortDay(x.out)}`) : went ? went : x ? `lowest point ${x.low.date === App.today ? 'today' : `around ${shortDay(x.low.date)}: ${cashText(round(x.low.amount))}`}` : `typed on ${shortDay(b.on)}`, cash(round(b.now)), 'bank'),
     v.list.length ? line('Debt', v.end ? `gone by ${monthName(v.end.slice(0, 7))}` : v.rest ? `gone by ${monthName(v.rest.slice(0, 7))}, except ${v.stuck.map(called).join(' and ')}` : 'no last day yet', cash(round(v.total)), 'debts') : line('Debt', L.debts.some((d) => d.done) ? 'all of it is paid' : 'a car loan counts itself down here', start(L.debts.length ? 'none' : 'add it'), 'debts'),
     s_.score ? line('Credit score', s_.now ? `next: ${PLAN[s_.now.id][0].toLowerCase()}${PLAN[s_.now.id].slice(1)}` : s_.score.band.toLowerCase(), h('span', { class: 'amt' }, s_.score.last), 'credit') : line('Credit score', 'what lifts it, soonest first', start('write it'), 'credit'),
+    tap('What you own minus what you owe', w.since && round(w.since.change) ? `${w.since.change > 0 ? 'up' : 'down'} ${cashText(Math.abs(round(w.since.change)))} since ${sinceDay(w.since.date)}` : 'it moves even when your account looks stuck', cash(round(w.total)), () => go('goals', 'worth')),
     line('Car', item && item.state !== 'unknown' && item.state !== 'ok' ? `${item.name.toLowerCase()}: ${item.state === 'due' ? 'due now' : 'soon'}` : 'gas, oil, brakes, this month', now && now.total ? cash(round(now.total)) : start('start'), 'car'),
     open.length > 0 && tap('Friends', of('back') ? (of('out') ? `owe you, and you owe ${cashText(of('out'))}` : 'owe you') : 'you owe', cash(of('back') || of('out')), friendsCard)),
     h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'));
@@ -169,6 +170,9 @@ function countedAsk(line, read, clear) {
     if (x.by === 'before') return say(`Your balance for ${called(d)} is from ${fullDay(since)}, so what you paid before that is in it already.`, b('go', 'Nothing to write', nothing), anyway('Write it anyway'));
     if (x.by === 'card') return say('Paying a card isn’t new spending when you wrote down what you bought with it.', b('go', `I paid ${called(d)}`, then(() => extraCard(d, amount, 'written'))), anyway('Something else'));
     if (x.by === 'debt') return say(`You owe ${called(d)} ${cashText(C.owed(d, App.today))}. Does this come off it?`, b('go', 'Yes, take it off', then(() => extraCard(d, amount))), anyway('Something else'));
+    if (x.by === 'bill' && x.was) { const more = amount > x.was; return say(`${x.name} is in your bills at ${cashText(x.was)}, so that much counts by itself. This is ${cashText(C.r2(Math.abs(amount - x.was)))} ${more ? 'more' : 'less'}.`,
+      b('go', `It’s ${cashText(amount)} from now on`, then(() => change((X) => C.billIsNow(X, x.id, amount, date, App.today), `${x.name}: ${cashText(amount)} a month.`))),
+      more ? b('alt', 'Only this once', then(() => change((X) => C.onceMore(X, x.id, amount, date), `${cashText(C.r2(amount - x.was))} written on top of the bill.`))) : b('alt', 'Only this once', nothing), anyway('Something else')); }
     if (x.by === 'bill') return say(`${x.name} is in your bills, so it’s counted already.`, b('go', 'Nothing to write', nothing), anyway('This is on top of it'));
     if (x.by === 'maybe') { const bill = L.bills.find((y) => y.id === x.id); return say(['You have a bill called ', h('span', { class: 'hand' }, x.name), ', ', cash(bill.amount), ' a month. Is that the one for the car?'], b('go', 'Yes, that’s the one', then(() => change((X) => C.forCar(X, x.id, true), `${x.name} shows under Car now. It counts by itself.`))), b('alt', 'No, another one', () => { change((X) => C.forCar(X, x.id, false)); el.look(); })); }
     if (x.kind === 'insurance') return say('Do you pay it every month? Then it belongs with your bills. Written there once, it counts by itself.', b('go', 'Yes, add it to my bills', then(() => billCard(null, { name: C.carBillName(L, 'insurance', note), amount, day: date < App.today ? Number(date.slice(8)) : null, car: 'insurance' }))),
@@ -255,6 +259,14 @@ function nextPart(L, v) {
   switch (step.id) {
     case 'open': return box(`Open ${monthName(v.key, { month: 'long' })}`, 'Four questions, about two minutes. The rest of the month follows from them.', go_('Open the page', openMonth));
     case 'payday': { const a = paydayAsk(L, step.cheque); return box(a.title, a.text, ...a.buttons); }
+    case 'rise': { const x = step.rise; return box(riseTitle(x), riseFact(x), go_('What can I do?', () => riseCard(x)), alt('I’ve seen it', riseSeen(x))); }
+    case 'renew': {
+      const x = step.item, n = x.state === 'past' && moneyBox(x.amount, { 'aria-label': `What ${x.name} costs now` });
+      if (n) return box(`What does ${x.name} cost now?`, `It renewed in ${monthOf(x.when)}. Before that it was ${cashText(x.amount)} a month.`, h('div', { style: 'flex:1 1 140px' }, n),
+        go_('Write it', () => { const a = n.read(); if (a !== null) change((X) => { if (a !== x.amount) C.changeBill(X, x.id, { amount: a, from: App.today.slice(0, 7) }, App.today); C.renewed(X, x.id, App.today); }, a < x.amount ? `${cashText(C.r2((x.amount - a) * 12))} a year stays with you.` : 'Written. You get a nudge again before the next time.'); }), h('button', { type: 'button', class: 'quiet', onclick: renewMonths }, 'It is another month'));
+      return box(`${x.name} renews in ${monthOf(x.when)}`, ['It costs ', cash(x.amount), `${yearlyOr(x)} now. Compare before it goes on by itself.`], go_('Show me how', () => renewCard(x)), alt('Remind me in two weeks', () => change((X) => C.renewLater(X, x.id, C.addDays(App.today, 14)), 'In two weeks, then.')));
+    }
+    case 'renewAsk': return box(`When ${step.list.length === 1 ? `does ${step.list[0].name} renew` : 'do these renew'}?`, `${step.list.map((b) => b.name).join(', ')}: people who compare often pay less, and the best moment for that is just before ${step.list.length === 1 ? 'it renews' : 'they renew'}. Write the month down once, and you get a nudge in time.`, go_('Write the months', renewMonths), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => { X.renewLater = C.addDays(App.today, 30); }, 'In a month, then.') }, 'Ask me in a month'));
     case 'want': {
       const w = step.want, n = C.daysOfMoney(w.price, v.usualDay);
       return box(['Still want the ', h('span', { class: 'hand' }, w.name), '?'], ['The wait is over. It costs ', cash(w.price), n ? `, or ${count(n, 'day')} of everyday money.` : '.'],

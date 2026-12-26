@@ -196,7 +196,7 @@
   /* the one next thing */
   .next { background: var(--mark); color: var(--on-mark);
     & h2 { font-size: 1.3125rem; } & p { margin-top: 6px; } & .line { margin-top: 16px; }
-    & .amt, & .amt i, & .hand { color: inherit; }
+    & .amt, & .amt i, & .hand { color: inherit; } & .mark { background: none; padding: 0; font-weight: 700; }
     & .go { background: var(--on-mark); color: var(--mark); &:hover:not(:disabled) { background: var(--on-mark); opacity: .85; } }
     & .alt { background: color-mix(in oklab, var(--on-mark), transparent 88%); color: inherit; }
     & .quiet { color: inherit; } }
@@ -246,6 +246,7 @@
     & b { display: block; font: 600 1.25rem/1.3 var(--hand); color: var(--pen); } & small { display: block; color: var(--ink-2); font-size: .875rem; line-height: 1.3; } }
   /* A payment without and with the extra, side by side, and the stamp that says the extra is saved. */
 .sides { & thead td { border: 0; } & th { white-space: nowrap; } & :is(td, th):not(:first-child) { padding-inline-start: 12px; } & tbody th { padding: 7px 0; border-block-start: 1px solid var(--rule); font-size: inherit; font-weight: 400; } & td:nth-child(2):not(:last-child) { color: var(--ink-2); } & td:last-child { font-weight: 600; } }
+.then { & tbody th { white-space: normal; } & td.same { font: 400 .875rem var(--sans); color: var(--ink-2); } }
 .two-lines { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 10px; & > span { display: inline-flex; align-items: center; gap: 8px; } & i { width: 26px; border-top: 3px solid var(--pen); &.dots { border-top: 3px dotted var(--need); } } }
 .kept { display: flex; gap: 14px; align-items: center; & .stamp { --s: 46px; font-size: 1.375rem; } }
 .lines { width: 100%; border-collapse: collapse; font-size: .9375rem;

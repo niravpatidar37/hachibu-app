@@ -154,12 +154,8 @@ async function openSettings(at) { // `at`: the heading to open it at
       const p = pay.read();
       if (!p) return;
       closeCard();
-      change((X) => {
-        const old = X.settings.livingBase, usual = p.amount * C.usualCheques(p);
-        const isRaise = p.amount > X.settings.pay.amount && raise.checked;
-        Object.assign(X.settings, { pay: p, livingBase: isRaise ? old : usual, savePct: Number(slide.value), province: prov.value });
-      }, 'Plan changed.');
-    }, h('h2', null, 'Pay'), pay, raiseRow, field('Set aside from each cheque', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, out)), field('Province or territory', prov), h('button', { class: 'go' }, 'Save the plan')),
+      change((X) => C.changePlan(X, { pay: p, raise: raise.checked, savePct: Number(slide.value), province: prov.value }, App.today), 'Plan changed.');
+    }, h('h2', null, 'Pay'), S.pay.next && h('p', null, `From ${fullDay(S.pay.next.from)} it is `, cash(S.pay.next.amount), '. ', callOff()), pay, raiseRow, !S.pay.next && h('button', { type: 'button', class: 'quiet', onclick: () => tryCard('raise') }, 'A raise is coming: see what it does first'), field('Set aside from each cheque', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, out)), field('Province or territory', prov), h('button', { class: 'go' }, 'Save the plan')),
     h('h2', { style: 'margin-top:28px' }, 'Colours'), tint, theme,
     h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'),
     lockPart(),
