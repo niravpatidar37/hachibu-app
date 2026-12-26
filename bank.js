@@ -13,7 +13,7 @@ function bankPart(L) {
     ask && h('div', { class: 'inset stack', style: 'margin:14px 0' }, h('p', null, h('b', null, ask.title), '. ', ask.text), h('div', { class: 'line' }, ask.buttons)),
     gapPart(b),
     b.cards > 0 && h('p', null, cash(b.cards), ` of it goes to ${card.join(' and ') || 'a card'}, for what you bought with it.`),
-    x && lastsPart(L, x, ask),
+    x && lastsPart(L, x),
     b.moves.length > 0 && h('div', { style: 'margin:14px 0' }, panel('since', `In and out since ${shortDay(b.on)}`, h('ul', { class: 'rows' }, row(['Typed', h('span', { class: 'tag' }, shortDay(b.on))], cash(b.said)),
       b.moves.map((e) => flow(e, e.date === App.today ? 'today' : shortDay(e.date), e.kind === 'saved' && 'added to your savings account')), row('In it now', cash(b.now), 'sum')))),
     L.lean && h('p', { class: 'sub' }, 'What comes in during lean months isn’t counted here, so type the balance again when it lands.'),
@@ -24,15 +24,19 @@ const flow = (e, tag, more) => h('li', null, h('span', null, h('span', { class: 
   h('span', { style: 'flex:none;text-align:end' }, e.amount > 0 && '+', cash(e.amount), h('span', { style: 'display:block' }, h('span', { class: e.left < 0 ? 'mark small' : 'sub small' }, `= ${cashText(e.left)}`))));
 
 // ---------- does it last? ----------
-function lastsPart(L, x, ask) { // `ask`: the pay that is in has its own advice, right above
-  const at = (d) => (d === App.today ? 'today' : `around ${shortDay(d)}`), last = C.periodOf(App.today).end, short = Math.ceil(-x.low.amount), have = C.savings(L);
+function lastsPart(L, x) {
+  const at = (d) => (d === App.today ? 'today' : `around ${shortDay(d)}`), last = C.periodOf(App.today).end, short = Math.ceil(-x.low.amount), have = C.savings(L), s = x.lasts;
   const pace = `about ${cashText(round(x.day))} a day${x.low.date > last && round(x.day) !== round(x.nextDay) ? ` until ${shortDay(last)} and ${cashText(round(x.nextDay))} after that` : ''}`;
   const tag = (e) => (e.kind === 'card' ? 'when it is paid' : e.kind === 'yearly' ? `in ${inMonth(e.date.slice(0, 7))}` : e.kind === 'spend' ? null : e.date === App.today ? 'today' : shortDay(e.date));
-  const ways = [x.hold > 0 && !ask && `leave the ${cashText(x.hold)} for savings in it for now`, 'spend less until then', 'ask to pay a bill after payday'].filter(Boolean);
-  return [x.out ? h('p', null, h('span', { class: 'mark' }, `It runs short ${at(x.out)}.`), ` ${x.low.date === App.today ? 'About' : `By ${shortDay(x.low.date)} about`} ${cashText(short)} is missing, with ${pace} for everyday things. ${cap(ways.join(', '))}, or ${have >= short ? `cover it from your savings of ${cashText(round(have))}` : 'move something over in time'}.`)
-    : h('p', null, 'Its lowest point is about ', h('span', { class: 'mark' }, cash(round(x.low.amount))), `, ${at(x.low.date)}. That is with ${pace} for everyday things.`),
+  const more = (e) => (e.kind === 'spend' ? `${count(e.days, 'day')}, to ${shortDay(e.date)}` : e.kind !== 'saved' ? null : !e.amount ? `The plan is ${cashText(e.plan)}, but the account needs it until the next pay`
+    : `Savings account: ${cashText(e.saved)}${-e.amount < e.plan ? `. The plan is ${cashText(e.plan)}, but the account needs the rest` : ''}`);
+  const until = s && (s.until ? `your pay on ${shortDay(s.until)}` : shortDay(x.to)), enough = s && Math.floor(s.day);
+  return [s ? h('p', null, h('span', { class: 'mark' }, `It runs short ${at(x.out)}.`), ` ${x.low.date === App.today ? 'About' : `By ${shortDay(x.low.date)} about`} ${cashText(short)} is missing${x.hold > 0 ? `, even when the ${cashText(x.hold)} for savings stays in it` : ''}. That is with ${pace} for everyday things. `,
+      enough > 0 ? h('b', null, `${s.from > App.today ? `From ${shortDay(s.from)}, about` : 'About'} ${cashText(enough)} a day would last until ${until}.`) : `The bills alone take more than there is before ${until}.`,
+      ` You can also ask to pay a bill after payday, or ${have >= short ? `cover it from your savings of ${cashText(round(have))}` : 'move something over in time'}.`)
+    : h('p', null, 'Its lowest point is about ', h('span', { class: 'mark' }, cash(round(x.low.amount))), `, ${at(x.low.date)}. That is with ${pace} for everyday things${x.hold > 0 ? `, and with ${cashText(x.hold)} of the money for savings left in it` : ''}.`),
   h('div', { style: 'margin:14px 0' }, panel('ahead', `In and out until ${shortDay(x.to)}`, h('ul', { class: 'rows' }, row('In it now', cash(x.now)),
-    x.steps.map((e) => flow(e, tag(e), e.kind === 'saved' ? `Savings account: ${cashText(e.saved)}` : e.kind === 'spend' && `${count(e.days, 'day')}, to ${shortDay(e.date)}`)), row(`On ${shortDay(x.to)}, about`, cash(round(x.end)), 'sum')))),
+    x.steps.map((e) => flow(e, tag(e), more(e))), row(`On ${shortDay(x.to)}, about`, cash(round(x.end)), 'sum')))),
   x.missing > 0 && h('p', { class: 'sub small' }, `${x.missing === 1 ? 'One bill has' : `${x.missing} bills have`} no day yet, so ${x.missing === 1 ? 'it counts' : 'they count'} on the 1st. `, h('button', { type: 'button', class: 'quiet', onclick: daysCard }, x.missing === 1 ? 'Set the day' : 'Set the days'))];
 }
 

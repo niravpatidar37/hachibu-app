@@ -1298,8 +1298,9 @@
   }
 
   // The month ahead: pay, bills, loans and yearly costs on their days, and the everyday money spread evenly.
-  // `low` is the least there is in it, `out` the first day there is less than nothing, and `hold` what goes to
-  // savings before that lowest day. Without an income there is no plan to look ahead with.
+  // `low` is the least there is in it and `out` the first day there is less than nothing. On a payday the plan for
+  // savings goes, or less when the account needs it before the next pay: `hold` is what stays in for that. `lasts` is
+  // how much a day would do until the pay after it runs short. Without an income there is no plan to look ahead with.
   function bankAhead(L, today) {
     const b = bankNow(L, today);
     if (!b || b.now === null || L.lean) return null;
@@ -1309,7 +1310,7 @@
     for (const [id, n] of Object.entries(said.cards)) add(today, 'card', (L.debts.find((d) => d.id === id) || { name: 'A card' }).name, -n);
     for (const p of [shiftPeriod(here.key, -1), here, next, shiftPeriod(next.key, 1)]) for (const c of p.start < here.start && !X.months[p.key] ? [] : paysOf(X, p)) {
       if (coming(c.on) && !inIt(said, 'pay', c.date, c.on)) add(c.on, 'pay', 'Pay', c.came);
-      if (!c.stamped && c.on <= to) add(c.on > today ? c.on : today, 'saved', 'To savings', -c.move); // the pay is there, this part is still to go
+      if (!c.stamped && c.on <= to && c.move > 0) events.push({ date: c.on > today ? c.on : today, kind: 'saved', name: 'To savings', amount: 0, plan: c.move, ref: c.date }); // the pay is there, this part is still to go
     }
     for (const p of [here, next]) for (const x of X.months[p.key].bills.filter(goesOut)) if (coming(billDay(x, p))) add(billDay(x, p), 'bill', x.name, -x.amount);
     for (const x of loanLines(L, addDays(today, 1), to)) if (!x.extra && said.cards[x.debt] === undefined) add(x.date, 'loan', x.name, -x.paid);
@@ -1318,9 +1319,24 @@
     const v = monthView(L, here.key, today), even = (left, days) => Math.max(0, Math.floor(cents(left) / days)) / 100;
     const nextDay = even(monthView(X, next.key, next.start).pot, next.days), usual = even(v.limit - v.bills, here.days);
     const day = v.left > 0 ? Math.min(even(v.left, v.daysLeft), usual) : nextDay; // what is left over isn't spent on the last day, and past the line it goes on like a usual day
+    const daily = (d) => (d <= here.end ? day : nextDay), pays = [...new Set(events.filter((e) => e.kind === 'pay').map((e) => e.date))];
+    // From one pay to the next: what isn't needed in between can go to savings.
+    let room = b.now, lasts = null;
+    [today, ...pays].forEach((start, i) => {
+      const until = pays[i] || null, last = until ? addDays(until, -1) : to, mine = events.filter((e) => e.date >= start && e.date <= last);
+      const before = r2(room + sum(mine, amount));
+      let days = 0;
+      room = before;
+      for (let d = start; d <= last; d = addDays(d, 1), days++) room = r2(room - daily(d));
+      if (room < 0 && !lasts) lasts = { from: start, until, day: even(before, days) };
+      for (const e of mine.filter((x) => x.kind === 'saved')) {
+        const n = Math.min(e.plan, Math.max(0, Math.floor(room)));
+        if (n) [e.amount, room] = [-n, r2(room - n)];
+      }
+    });
     let end = b.now, spend = 0, low = null, out = null;
     for (let d = today; d <= to; d = addDays(d, 1)) {
-      const n = d <= here.end ? day : nextDay;
+      const n = daily(d);
       spend = r2(spend + n);
       end = r2(end + sum(events.filter((e) => e.date === d), amount) - n);
       if (!low || end < low.amount) low = { date: d, amount: end };
@@ -1332,7 +1348,7 @@
     let left = b.now, kept = savings(L), from = today;
     const live = (until) => {
       let n = 0, days = 0;
-      for (; from <= until; from = addDays(from, 1), days++) n = r2(n + (from <= here.end ? day : nextDay));
+      for (; from <= until; from = addDays(from, 1), days++) n = r2(n + daily(from));
       if (n) steps.push({ date: until, kind: 'spend', name: 'Everyday things', amount: -n, left: (left = r2(left - n)), days });
     };
     for (const e of events) {
@@ -1341,16 +1357,14 @@
       steps.push(e.kind === 'saved' ? { ...e, left, saved: (kept = r2(kept - e.amount)) } : { ...e, left });
     }
     live(to);
-    const hold = r2(-sum(events.filter((e) => e.kind === 'saved' && e.date <= low.date), amount)) || 0;
-    return { now: b.now, to, events, steps, savings: kept, day, nextDay, spend, end, low, out, hold, missing: L.bills.filter((x) => x.amount > 0 && !x.day).length };
+    const hold = r2(sum(events.filter((e) => e.kind === 'saved' && e.date <= low.date), (e) => e.plan + e.amount));
+    return { now: b.now, to, events, steps, savings: kept, day, nextDay, spend, end, low, out, hold, lasts, missing: L.bills.filter((x) => x.amount > 0 && !x.day).length };
   }
 
-  // How much of the pay `c` can go to savings: the plan, or less when the account would run short before the next pay.
+  // How much of the pay `c` can go to savings: the plan, or less when the account needs it before the next pay.
   function spare(L, c, today) {
-    const x = bankAhead(L, today), next = x ? x.steps.findIndex((e) => e.kind === 'pay') : 0;
-    if (!x) return c.move;
-    const low = Math.min(x.now, ...x.steps.slice(0, next < 0 ? undefined : next).map((e) => e.left));
-    return Math.max(0, Math.min(c.move, Math.floor(c.move + low)));
+    const x = bankAhead(L, today), e = x && x.events.find((y) => y.ref === c.date);
+    return e ? -e.amount || 0 : c.move;
   }
 
   // ---------- when work becomes optional ----------
