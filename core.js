@@ -1931,15 +1931,24 @@
   // known by what it looks like, so their order doesn't matter, and nothing is guessed: what isn't clear is left open.
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'], MONTH = `(${MONTHS.join('|')})[a-z]*\\.?`;
   const CLOCK = '(?:(?:,? at|,|t)? *(\\d{1,2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?(?: ?([ap]\\.?m\\.?))?(?: ?(?:[ecmpan][sd]t|gmt|utc|z|[+-]\\d{2}:?\\d{2})(?![a-z]))?)?';
-  const DAYS = [[`${MONTH} (\\d{1,2}),? (\\d{4})`, 3, 1, 2], [`(\\d{1,2}) ${MONTH},? (\\d{4})`, 3, 2, 1], ['(\\d{4})-(\\d{2})-(\\d{2})', 1, 2, 3]].map(([re, ...at]) => [new RegExp(`(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,? )?${re}${CLOCK}`, 'i'), at]);
+  const dayLike = ([re, ...at]) => [new RegExp(`(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,? )?${re}${CLOCK}`, 'i'), at];
+  const DAYS = [[`${MONTH} (\\d{1,2}),? (\\d{4})`, 3, 1, 2], [`(\\d{1,2}) ${MONTH},? (\\d{4})`, 3, 2, 1], ['(\\d{4})-(\\d{2})-(\\d{2})', 1, 2, 3]].map(dayLike);
+  const SLASHED = '(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})(?![\\d/])';
   const OUR_MONEY = ['', '$', 'CA$', 'C$', 'CAD', 'CAD$', '$CAD'];
   const OTHER_MONEY = /^(?:(?:US|MX|AU?|NZ|HK|SG?|R|NT)\$|\$(?:US|MX)|[€£₹¥₩₱฿₫₺₽]|USD|EUR|GBP|INR|JPY|CNY|MXN|AUD|NZD|CHF|HKD|SGD|KRW|AED|SEK|NOK|DKK|ISK|PLN|CZK|HUF|TRY|THB|PHP|VND|BRL|ZAR|DOP|CUP|JMD)$/;
   // The first day in a text and where it stands. `date` is null for one that doesn't exist, like February 31.
-  function findDay(s) {
-    const [m, [y, mm, d]] = DAYS.map(([re, at]) => [re.exec(s), at]).filter(([x]) => x).sort((a, b) => a[0].index - b[0].index)[0] || [null, []];
+  function findDay(s, kinds = DAYS) {
+    const [m, [y, mm, d]] = kinds.map(([re, at]) => [re.exec(s), at]).filter(([x]) => x).sort((a, b) => a[0].index - b[0].index)[0] || [null, []];
     if (!m) return null;
-    const month = MONTHS.indexOf(m[mm].slice(0, 3).toLowerCase()) + 1 || Number(m[mm]), key = `${m[y]}-${pad(month)}`, real = month <= 12 && Number(m[d]) >= 1 && Number(m[d]) <= shiftPeriod(key, 0).days;
+    const month = MONTHS.indexOf(m[mm].slice(0, 3).toLowerCase()) + 1 || Number(m[mm]), key = `${m[y].padStart(4, '20')}-${pad(month)}`, real = month >= 1 && month <= 12 && Number(m[d]) >= 1 && Number(m[d]) <= shiftPeriod(key, 0).days;
     return { date: real ? `${key}-${pad(Number(m[d]))}` : null, time: m[4] ? `${m[4]}${m[5] ? ' ' + m[5] : ''}` : null, clock: m[4] ? `${pad(m[5] ? (parseInt(m[4], 10) % 12) + (/p/i.test(m[5]) ? 12 : 0) : parseInt(m[4], 10))}:${m[4].slice(-2)}` : null, from: m.index, to: m.index + m[0].length };
+  }
+  // 1/5/27 is in January in one country and in May in another. The file itself can say which: read the right way, its days
+  // exist, are over, and follow each other. When both ways do that, a day like this stays unclear.
+  function dayKinds(lines, today) {
+    const ways = [[3, 1, 2], [3, 2, 1]].map((at) => dayLike([SLASHED, ...at])), days = ways.map((way) => lines.map((s) => findDay(s, [way])).filter(Boolean).map((x) => x.date));
+    const [a, b] = days.map((list) => list.length > 0 && list.every((d, i) => d && d <= today && (!i || d >= addDays(list[i - 1], -1)))), n = a && (!b || String(days[0]) === String(days[1])) ? 0 : b && !a ? 1 : -1;
+    return n < 0 ? DAYS : [...DAYS, ways[n]];
   }
   // `amount` in our dollars, or null with what the line `said`: other money, less than nothing, a number that isn't clear.
   // `sure` tells it from a shop that is called 360.
@@ -1949,28 +1958,55 @@
     const clear = ours && !m[1] && /^(\d+|\d{1,3}(,\d{3})+)([.,]\d{1,2})?$/.test(m[3]), amount = clear ? parseAmount(m[3]) : null;
     return { amount, said: clear ? null : part, sure: sign !== '' || /[.,]\d{1,2}$/.test(m[3]) };
   }
-  function readTap(raw, today) {
-    const s = raw.replace(/[\u00a0\u202f]/g, ' '), on = findDay(s), piped = /[|;\t]/.test(s);
-    if (!on || !on.date || on.date > today) return null;
-    let rest = `${s.slice(0, on.from)}|${s.slice(on.to)}`;
-    if (!piped) rest = rest.replace(/(\D),/g, '$1|').replace(/,(\D)/g, '|$1'); // a comma between two digits is part of a number
-    const parts = rest.split(/[|;\t]/).map((x) => x.replace(/^[\s"]+|[\s"]+$/g, '')).filter(Boolean), sums = parts.map(readMoney), at = Math.max(sums.findIndex((x) => x && x.sure), -1), n = at >= 0 ? at : sums.findIndex(Boolean);
-    const names = parts.filter((_, i) => i !== n), shop = (piped ? names[0] : names.join(', ')) || '';
-    return n < 0 && !shop ? null : { date: on.date, time: on.time, clock: on.clock, amount: n < 0 ? null : sums[n].amount, said: n < 0 ? null : sums[n].said, shop };
+  const spaces = (s) => s.replace(/[\u00a0\u202f]/g, ' '), SPLIT = /[|;\t¦｜]/, LABEL = /^(?:date|day|when|time|amount|total|price|cost|merchant|shop|store|name|card)\s*[:=]\s*/i;
+  const clean = (x) => x.replace(/^[\s"]+|[\s"]+$/g, '').replace(LABEL, '');
+  // An amount and a shop with only a space between them, or nothing at all.
+  const CODE = '(?:CAD|USD|EUR|GBP|INR)', CENTS = '(?:CA)?\\$\\d[\\d,]*\\.\\d{2}', SUM = `[-−]?(?:(?:(?:CA|C|US|MX|AU|A|NZ|HK)?\\$|[€£₹¥]|${CODE}) ?\\d[\\d,]*(?:\\.\\d{1,2})?(?: ?${CODE})?|\\d[\\d,]*\\.\\d{2}(?: ?(?:\\$|${CODE}))?)`;
+  const TOGETHER = [`^(?<sum>${SUM}) (?<shop>.+)$`, `^(?<shop>.+?) (?<sum>${SUM})$`, `^(?<sum>${CENTS})(?<shop>\\D.*)$`, `^(?<shop>.*\\D)(?<sum>${CENTS})$`].map((re) => new RegExp(re));
+  function pull(x) {
+    const m = !readMoney(x) && TOGETHER.map((re) => re.exec(x)).find(Boolean);
+    return m ? [m.groups.sum, clean(m.groups.shop)] : [x];
   }
-  // Every line of the file. `id` is made of the line itself and how many like it came before, so it stays the same.
+  // The parts of a line next to its day. Not everybody finds the | on the keyboard: a sign, or a letter that looks like it,
+  // which stands alone beside the day is what this line has between its parts.
+  function partsBeside(s, on) {
+    let rest = ` ${s.slice(0, on.from)} | ${s.slice(on.to)} `.replace(/ +/g, ' ');
+    if (!SPLIT.test(s)) {
+      const c = (/\| ([-–—/:•·*~>=!lI]) /.exec(rest) || / ([-–—/:•·*~>=!lI]) \|/.exec(rest) || [])[1], cut = c ? rest.split(new RegExp(` [${c}](?= )`)) : [];
+      if (cut.length > (/[!lI]/.test(c) ? 2 : 1)) rest = cut.join(' |'); // one letter alone can be from a name, like I Love Sushi
+      rest = rest.replace(/(\D),/g, '$1|').replace(/,(\D)/g, '|$1'); // a comma between two digits is part of a number
+    }
+    const all = rest.split(SPLIT).map(clean), parts = all.filter(Boolean);
+    return parts.length === 1 && all.length < 4 ? pull(parts[0]) : parts; // from four on there is an empty part: something was left out
+  }
+  // One payment: the line with its day, and the lines below it when each part has its own.
+  function readTap([first, ...more], today, kinds) {
+    const s = spaces(first), on = findDay(s, kinds);
+    if (!on || !on.date || on.date > today) return null;
+    const beside = partsBeside(s, on), below = more.map((x) => clean(spaces(x))).filter(Boolean), parts = [...beside, ...(below.length === 1 && !beside.length ? pull(below[0]) : below)];
+    const sums = parts.map(readMoney), sure = sums.findIndex((x) => x && x.sure), n = sure >= 0 ? sure : sums.findIndex(Boolean), names = parts.filter((_, i) => i !== n);
+    const shop = (SPLIT.test(s) || below.length ? names[0] : names.join(', ')) || '';
+    return { date: on.date, time: on.time, clock: on.clock, amount: n < 0 ? null : sums[n].amount, said: n < 0 ? null : sums[n].said, shop, ...(n < 0 && !shop ? { empty: true } : {}) };
+  }
+  // Every payment in the file. `id` is made of its line and how many like it came before, so it stays the same. `empty` is
+  // a line with only its day: the shortcut ran, and there was no payment to write down.
   function readTaps(text, today) {
-    const seen = {}, lines = String(text).split(/\r?\n/).flatMap((line) => {
-      const cut = [];
-      let s = line.trim();
-      for (let on = findDay(s); on && on.from === 0; on = findDay(s)) { const next = findDay(s.slice(on.to)); if (!next) break; cut.push(s.slice(0, on.to + next.from)); s = s.slice(on.to + next.from); } // no new line was made between them
-      return [...cut, s];
-    });
-    return lines.filter((s) => /\d/.test(s)).map((raw) => {
+    const seen = {}, all = String(text).split(/\r?\n/).map((x) => x.trim()).filter(Boolean), kinds = dayKinds(all, today), dayOf = (s) => findDay(s, kinds), list = [];
+    let loose = false; // a line without a day that belongs nowhere: from there on, what is below a day isn't surely of that day
+    for (const line of all) {
+      let s = line;
+      for (let on = dayOf(s); on && on.from === 0; on = dayOf(s)) { const next = dayOf(s.slice(on.to)); if (!next) break; list.push([s.slice(0, on.to + next.from)]); s = s.slice(on.to + next.from); } // no new line was made between them
+      const last = list.at(-1), sum = readMoney(clean(spaces(s))), has = (x) => { const y = readTap(x, today, kinds); return !!y && (y.amount !== null || y.said !== null); };
+      if (dayOf(s)) list.push([s]);
+      else if (last && !loose && !SPLIT.test(s) && !(sum && sum.sure && has(last))) last.push(s);
+      else { list.push([s]); loose = true; }
+    }
+    return list.filter((x) => /\d/.test(x.join(''))).map((lines) => {
+      const alone = readTap(lines.slice(0, 1), today, kinds), x = lines.length > 1 ? readTap(lines, today, kinds) : alone, raw = lines.join('\n'), own = alone && !alone.empty ? lines[0] : raw;
       let n = 2166136261;
-      for (let i = 0; i < raw.length; i++) n = Math.imul(n ^ raw.charCodeAt(i), 16777619) >>> 0;
-      const key = n.toString(36), id = `${key}:${(seen[key] = (seen[key] || 0) + 1)}`, x = readTap(raw, today);
-      return x ? { id, raw, ...x } : { id, raw, bad: true };
+      for (let i = 0; i < own.length; i++) n = Math.imul(n ^ own.charCodeAt(i), 16777619) >>> 0;
+      const key = n.toString(36), id = `${key}:${(seen[key] = (seen[key] || 0) + 1)}`;
+      return x && !x.empty ? { id, raw, ...x } : { id, raw, bad: true, ...(x ? { empty: true, date: x.date } : {}) };
     });
   }
   // What came after the last line that was dealt with. Each payment gets the kind a line by hand would get. `twin` is the
@@ -1979,7 +2015,7 @@
     const all = readTaps(text, today), written = new Set(L.entries.map((e) => e.tap).filter(Boolean)), fresh = all.slice(all.findLastIndex((x) => x.id === L.taps.last) + 1).filter((x) => !written.has(x.id));
     const byHand = L.entries.filter((e) => !e.tap && e.amount > 0), apart = (e, x) => Math.abs(daysBetween(e.date, x.date));
     return {
-      last: all.length ? all.at(-1).id : L.taps.last, bad: fresh.filter((x) => x.bad).map((x) => x.raw),
+      last: all.length ? all.at(-1).id : L.taps.last, bad: fresh.filter((x) => x.bad && !x.empty).map((x) => x.raw), empty: fresh.filter((x) => x.empty).map((x) => x.raw),
       list: fresh.filter((x) => !x.bad).map((x) => {
         const cat = guessCat(x.shop, L), before = cat === 'car' && L.entries.findLast((e) => e.cat === 'car' && plain(e.note) === plain(x.shop)), car = cat === 'car' ? (before && before.car) || carKind(x.shop) || 'other' : null;
         const twin = (x.amount && byHand.filter((e) => (e.whole || e.amount) === x.amount && apart(e, x) <= 1).sort((a, b) => apart(a, x) - apart(b, x))[0]) || null, by = x.amount && counted(L, x.shop, x.amount, x.date, car);

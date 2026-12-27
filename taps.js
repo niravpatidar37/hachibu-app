@@ -1,34 +1,52 @@
 // Payments with Apple Pay. An automation on the iPhone adds a line to a text file for every tap, and here they come in.
-// The ledger never fetches them by itself: a look at each one, and its kind, is what makes it feel like money.
+// The ledger never fetches them by itself. An app on the home screen can't open a file without being handed it, and a look
+// at each one, and its kind, is what makes it feel like money.
 'use strict';
 
 const TAP_LINE = 'Dec 27, 2026 at 2:05 PM | $12.40 | Tim Hortons';
 const TAP_STEPS = [
   ['Open the Shortcuts app, tap Automation, then +, and pick Wallet.', 'On iOS 17 and 18 it is called Transaction.'],
-  ['Pick your cards, and Run Immediately.', 'Then Next, and New Blank Automation. On iOS 27, turn on the switch called Automation instead.'],
-  ['Add the action Text. Put Current Date, Amount and Merchant in it, with a | between them.', 'For the last two, insert Shortcut Input or Transaction, tap it, and choose which one.'],
+  ['Pick your cards, and Run Immediately.', 'Then Next, and Create New Shortcut. On iOS 27, turn on the switch called Automation instead.'],
+  ['Add the action Text. Put Current Date, Amount and Merchant in it, with a | between them.', 'The | is under 123, then #+=. For the last two, insert Shortcut Input or Transaction, tap it, and choose which one. Take Amount, not Currency Amount, which drops the cents.'],
   ['Add the action Append to Text File, with hachibu.txt as the file path.', 'Leave Make New Line on.'],
-  ['Pay for something, then come back here and open the file.', 'It is in iCloud Drive, in the folder Shortcuts.'],
+  ['Pay for something in a store, then come back here and open the file.', 'The play button in Shortcuts is no test, because it has no payment to write down. If your iPhone asks, choose Always Allow.'],
 ];
 const tapPicker = () => filePicker('.txt,.csv,text/plain,text/csv', async (f) => {
-  const text = f.size < 3e6 ? await f.text().catch(() => '') : '';
-  if (App.state()) tapText(text); // it can be locked by now
+  const text = f.size < 3e6 ? await f.text().catch(() => null) : '';
+  if (!App.state()) return; // it can be locked by now
+  if (text !== null) tapText(text);
+  else openCard('The file didn’t open', [h('p', null, 'Your device didn’t hand it over. iCloud can still be busy with it, so wait a moment and try again.'), h('p', { class: 'sub' }, 'Or open it in the Files app, copy the lines and paste them here.'), h('button', { type: 'button', class: 'go', onclick: tapsCard }, 'Try again')], true);
 });
+// On the pages: straight to the file, and before the first time to the card that explains it. Only an iPhone has Apple Pay.
+function tapsButton(L) {
+  if (!L.taps.last) return /iPhone/.test(navigator.userAgent) && h('button', { type: 'button', class: 'alt', onclick: tapsCard }, 'Apple Pay');
+  const file = tapPicker();
+  return [h('button', { type: 'button', class: 'alt', onclick: () => file.click() }, 'Apple Pay'), file];
+}
 
 function tapsCard() {
   const L = App.state(), file = tapPicker(), lines = h('textarea', { rows: 4, placeholder: TAP_LINE, 'aria-label': 'The lines' });
   const steps = [h('ol', { class: 'ladder' }, TAP_STEPS.map(([text, more]) => h('li', null, h('div', null, h('p', null, text), h('p', { class: 'sub small' }, more))))),
     h('p', { class: 'sub small' }, 'No file after a payment? Open the shortcut, tap Edit, the info button and Privacy, and turn on Allow Running When Locked.'),
     h('p', { class: 'sub small' }, 'It sees what you pay by tapping your phone in a store, not what you pay online or in an app. Nothing is sent to anyone: the file stays with you.')];
+  const setup = panel('taps-steps', L.taps.last ? 'How it is set up' : 'Set it up, once', steps);
+  setup.open = !L.taps.last;
   openCard('Payments with Apple Pay', [
-    h('p', null, L.taps.last ? 'Open the file your iPhone writes in. Only what is new since last time comes up.' : 'Your iPhone can write down every tap by itself. You set that up once. From then on you open the file here now and then, and the payments are filled in.'),
-    !L.taps.last && steps, h('div', { class: 'line' }, h('button', { type: 'button', class: 'go', onclick: () => file.click() }, 'Open the file'), file),
-    h('div', { class: 'folds' }, L.taps.last && panel('taps-steps', 'How it is set up', steps), panel('taps-paste', 'Or paste the lines', lines, h('button', { type: 'button', class: 'alt', onclick: () => tapText(lines.value) }, 'Read them')))], true);
+    h('p', null, 'Your iPhone writes every tap into a file. Hachibu can’t open that file by itself, so you open it here, and ', L.taps.last ? 'what is new since last time' : 'your payments', ' will come up to check.'),
+    h('div', { class: 'line' }, h('button', { type: 'button', class: 'go', onclick: () => file.click() }, 'Open the file'), file),
+    h('p', { class: 'sub' }, 'It is called ', h('span', { class: 'hand' }, 'hachibu.txt'), ' and is in iCloud Drive, in the folder Shortcuts.'),
+    h('div', { class: 'folds' }, setup, panel('taps-paste', 'Or paste the lines', lines, h('button', { type: 'button', class: 'alt', onclick: () => tapText(lines.value) }, 'Read them')))], true);
 }
 
 function tapText(text) {
+  if (C.iso(new Date()) !== App.today) draw(); // the card can be open since yesterday, and today's payments aren't still to come
   const f = C.newTaps(App.state(), text, App.today);
   if (f.list.length) { tapList(f); return; }
+  if (!f.bad.length && f.empty.length) {
+    openCard('It has only the day', [h('p', null, 'The last line says: ', h('span', { class: 'hand' }, f.empty.at(-1).slice(0, 120)), '. The amount and the shop are missing.'), h('p', null, 'The play button in Shortcuts writes a line like that, because it has no payment to write down. Try it with a real one, in a store.'),
+      h('p', { class: 'sub' }, 'Was it a real one? Open the shortcut and look at the Text: one blue word has to be Amount, and one Merchant.'), h('button', { type: 'button', class: 'go', onclick: tapsCard }, 'See the steps')], true);
+    return;
+  }
   if (!f.bad.length) { toast(/\d/.test(text) ? 'Nothing new since last time.' : 'There is no payment in it yet.'); return; }
   openCard('That can’t be read', [h('p', null, 'The first line says: ', h('span', { class: 'hand' }, f.bad[0].slice(0, 120))), h('p', null, 'It needs the day, the amount and the shop, like this: ', h('span', { class: 'hand' }, TAP_LINE)),
     h('p', { class: 'sub' }, 'In the shortcut, use Current Date the way it comes, without another format.'), h('button', { type: 'button', class: 'go', onclick: tapsCard }, 'See the steps')], true);
@@ -65,5 +83,6 @@ function tapList(f) {
     closeCard();
     change((X) => { C.takeTaps(X, { ...f, take }); for (const { x, bill } of bills) if (bill.value === 'on') C.billIsNow(X, x.known.id, x.amount, x.date, App.today); else C.onceMore(X, x.known.id, x.amount, x.date); }, bills.length ? `${take.length ? `${count(take.length, 'payment')} written down, ${cashText(C.sum(take, (x) => x.amount))}. ` : ''}${bills.map((y) => (y.bill.value === 'on' ? `${y.x.known.name} is ${cashText(y.x.amount)} from now on.` : `${y.x.known.name}: ${cashText(C.r2(y.x.amount - y.x.known.was))} more this once.`)).join(' ')}` : take.length ? `${count(take.length, 'payment')} written down, ${cashText(C.sum(take, (x) => x.amount))}.` : 'Left out. They won’t come up again.');
   }, h('p', { class: 'sub' }, 'Look at each one and check its kind. Next time the same shop gets the kind you pick now.'), h('ul', { class: 'rows' }, all.map((y) => y.el)),
+  f.empty.length > 0 && h('p', { class: 'sub small' }, `${count(f.empty.length, 'line')} ${f.empty.length === 1 ? 'has' : 'have'} only a day, like the play button in Shortcuts writes: “${f.empty.at(-1).slice(0, 40)}”. Was it a real payment? Write it down by hand.`),
   f.bad.length > 0 && h('p', { class: 'sub small' }, `${count(f.bad.length, 'line')} can’t be read: “${f.bad[0].slice(0, 80)}”${f.bad.length > 1 ? ' and more' : ''}. Write ${f.bad.length === 1 ? 'it' : 'them'} down by hand.`), oops, write), true);
 }

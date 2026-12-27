@@ -129,7 +129,7 @@ const tickLine = (input, text) => h('label', { class: 'tick' }, input, text);
 const cardRow = (title, text, f, right) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, title), h('br'), h('span', { class: 'sub small' }, text)), right));
 // A file field out of sight, for a button to click. While a file is being picked, the app doesn't lock.
 function filePicker(accept, use) {
-  const file = h('input', { type: 'file', accept, hidden: true, onclick: () => { App.picking = true; }, oncancel: () => { App.picking = false; }, onchange: () => { App.picking = false; if (file.files[0]) use(file.files[0]); file.value = ''; } });
+  const file = h('input', { type: 'file', accept, hidden: true, onclick: () => { App.picking = true; }, oncancel: () => { App.picking = false; }, onchange: async () => { App.picking = false; try { if (file.files[0]) await use(file.files[0]); } finally { file.value = ''; } } }); // let go of only when it is read, and so the same file can be picked again
   return file;
 }
 // The day something happened: today, or any day before it. `label` is left out where the place says enough.

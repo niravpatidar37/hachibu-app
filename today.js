@@ -147,13 +147,13 @@ function writePart(L) {
     change((X) => { if (cut) C.share(X, e, cut); else X.entries.push(e); }, e.date !== App.today && `Written for ${fullDay(e.date)}.`); // today shows in the number at the top, another day doesn't
     if (cut && !cut.mine) toast(`${owes({ ...cut })} ${cashText(n)}. None of it is your spending.`);
   };
-  const unwritten = () => d.date === App.today && !C.isWritten(L, App.today), nothing = h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today), hidden: !unwritten() }, 'I spent nothing today'), taps = L.taps.last && tapPicker();
+  const unwritten = () => d.date === App.today && !C.isWritten(L, App.today), nothing = h('button', { type: 'button', class: 'alt', onclick: () => quietDay(App.today), hidden: !unwritten() }, 'I spent nothing today');
   return partAt('write', title,
     form(submit, h('div', { class: 'stack' },
       h('div', { class: 'line', style: 'gap:14px 24px' }, boxes, h('div', { style: 'flex:1 1 200px' }, note), h('div', { style: 'flex:0 1 170px' }, on)),
       ask, chips, more, split, oops,
       h('div', { class: 'line' }, h('button', { class: 'go' }, 'Write it down'),
-        nothing, taps && [h('button', { type: 'button', class: 'alt', onclick: () => taps.click() }, 'Apple Pay'), taps],
+        nothing, tapsButton(L),
         h('button', { type: 'button', class: 'quiet', onclick: otherCard }, 'Something else happened')))),
     echoLine(L));
 }
@@ -285,9 +285,9 @@ function nextPart(L, v) {
     case 'catchup': {
       const n = moneyBox(0, { 'aria-label': 'Everything that went out' });
       return box(`${step.days} blank days`, `It happens. Open your bank app and add up what went out since ${shortDay(step.from)}, apart from bills. One number is enough.`,
-        h('div', { style: 'flex:1 1 140px' }, n), go_('Write one line', () => { const x = n.read(); if (x) change((X) => C.catchUp(X, x, App.today), 'Caught up.'); }), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.catchUp(X, 0, App.today), 'Starting fresh from today.') }, 'Start fresh'));
+        h('div', { style: 'flex:1 1 140px' }, n), go_('Write one line', () => { const x = n.read(); if (x) change((X) => C.catchUp(X, x, App.today), 'Caught up.'); }), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.catchUp(X, 0, App.today), 'Starting fresh from today.') }, 'Start fresh'), tapsButton(L));
     }
-    case 'yesterday': return box('Yesterday is blank', 'Do you remember what went out?', go_('Write it now', () => { App.draft = { ...blankDraft(), date: step.date }; App.refocus = true; draw(); }), alt('I spent nothing', () => quietDay(step.date)));
+    case 'yesterday': return box('Yesterday is blank', 'Do you remember what went out?', go_('Write it now', () => { App.draft = { ...blankDraft(), date: step.date }; App.refocus = true; draw(); }), alt('I spent nothing', () => quietDay(step.date)), tapsButton(L));
     case 'statement': {
       const x = step.card, n = moneyBox(x.owed, { 'aria-label': `What is on the ${x.name}` });
       return box(`What is on ${called(x)} now?`, `Its statement closes on ${shortDay(x.statement)}, and the balance on it is usually the one that gets reported. Look in your bank’s app.`,
