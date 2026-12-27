@@ -137,9 +137,10 @@ const TINTS = [['blue', 'Indigo'], ['plum', 'Aubergine'], ['clay', 'Persimmon'],
 const tintOf = (id) => (TINTS.some(([x]) => x === id) ? id : TINTS[0][0]); // the green of older versions is gone
 async function openSettings(at) { // `at`: the heading to open it at
   const L = App.state(), S = L.settings;
-  const raise = h('input', { type: 'checkbox', checked: true });
-  const raiseRow = h('label', { class: 'tick', hidden: true }, raise, 'This is a raise. Keep my living costs where they are.');
-  const pay = payEditor(S.pay, () => { const n = C.parseAmount(pay.querySelector('.cash input').value); raiseRow.hidden = !(n > S.pay.amount); });
+  const keep = h('input', { type: 'checkbox', checked: true }), keepRow = tickLine(keep, 'Keep my living costs where they are. The rest goes to savings.');
+  // Counted by the month, because a new job can pay on other days: it is asked when that brings more than you live on.
+  const pay = payEditor(S.pay, () => { const d = pay.draft(); keepRow.hidden = (d.every === S.pay.every && d.amount === S.pay.amount) || d.amount * C.usualCheques(d) <= S.livingBase; });
+  keepRow.hidden = true;
   const prov = h('select', null, C.PROVINCES.map((p) => h('option', { value: p.id, selected: p.id === S.province }, p.name)));
   const out = h('b', null, S.savePct + '%');
   const slide = range({ min: 5, max: 70, value: S.savePct, 'aria-label': 'Percent set aside', oninput: () => { out.textContent = slide.value + '%'; } });
@@ -154,8 +155,8 @@ async function openSettings(at) { // `at`: the heading to open it at
       const p = pay.read();
       if (!p) return;
       closeCard();
-      change((X) => C.changePlan(X, { pay: p, raise: raise.checked, savePct: Number(slide.value), province: prov.value }, App.today), 'Plan changed.');
-    }, h('h2', null, 'Pay'), S.pay.next && h('p', null, `From ${fullDay(S.pay.next.from)} it is `, cash(S.pay.next.amount), '. ', callOff()), pay, raiseRow, !S.pay.next && h('button', { type: 'button', class: 'quiet', onclick: () => tryCard('raise') }, 'A raise is coming: see what it does first'), field('Set aside from each cheque', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, out)), field('Province or territory', prov), h('button', { class: 'go' }, 'Save the plan')),
+      change((X) => C.changePlan(X, { pay: p, keep: keep.checked, savePct: Number(slide.value), province: prov.value }, App.today), 'Plan changed.');
+    }, h('h2', null, 'Pay'), S.pay.next && h('p', null, `From ${fullDay(S.pay.next.from)} it is `, cash(S.pay.next.amount), '. ', callOff()), pay, keepRow, !S.pay.next && h('button', { type: 'button', class: 'quiet', onclick: () => tryCard('raise') }, 'A raise is coming: see what it does first'), field('Set aside from each cheque', h('div', { class: 'line', style: 'flex-wrap:nowrap' }, slide, out)), field('Province or territory', prov), h('button', { class: 'go' }, 'Save the plan')),
     h('h2', { style: 'margin-top:28px' }, 'Colours'), tint, theme,
     h('button', { type: 'button', class: 'quiet', onclick: whereCard }, 'Where is everything?'),
     lockPart(),

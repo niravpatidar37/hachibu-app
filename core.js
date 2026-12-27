@@ -518,11 +518,11 @@
     return out.slice(0, n);
   }
   // The plan as the settings have it. A raise that waits stays, unless there are other paydays now.
-  // Living costs follow the pay, unless it is a `raise` that is kept out of them or the pay didn't change.
-  function changePlan(L, { pay, raise, savePct, province }, today) {
-    const s = L.settings, { next, was } = s.pay, more = pay.every === s.pay.every && pay.amount > s.pay.amount, livingBase = (raise && more) || (pay.every === s.pay.every && pay.amount === s.pay.amount) ? s.livingBase : r2(pay.amount * usualCheques(pay)), same = String(comingPaydays(pay, today, 5)) === String(comingPaydays(s.pay, today, 5));
-    const keep = { ...(same && was ? { was } : {}), ...(same && next ? { next: { ...next, livingBase: r2(next.livingBase + livingBase - s.livingBase) } } : {}) };
-    Object.assign(s, { pay: { ...pay, ...keep }, livingBase, savePct, province });
+  // Living costs follow the pay, unless you `keep` them where they are or the pay didn't change.
+  function changePlan(L, { pay, keep, savePct, province }, today) {
+    const s = L.settings, { next, was } = s.pay, usual = r2(pay.amount * usualCheques(pay)), livingBase = pay.every === s.pay.every && pay.amount === s.pay.amount || (keep && usual > s.livingBase) ? s.livingBase : usual, same = String(comingPaydays(pay, today, 5)) === String(comingPaydays(s.pay, today, 5));
+    const stay = { ...(same && was ? { was } : {}), ...(same && next ? { next: { ...next, livingBase: r2(next.livingBase + livingBase - s.livingBase) } } : {}) };
+    Object.assign(s, { pay: { ...pay, ...stay }, livingBase, savePct, province });
     ensureMonth(L, today);
   }
 
