@@ -1953,7 +1953,7 @@
   // `amount` in our dollars, or null with what the line `said`: other money, less than nothing, a number that isn't clear.
   // `sure` tells it from a shop that is called 360.
   function readMoney(part) {
-    const m = /^([-−]?)([^\d.,−-]*)(\d[\d.,]*)([^\d.,−-]*)$/.exec(part.replace(/\s/g, '')), sign = m && (m[2] + m[4]).toUpperCase(), ours = OUR_MONEY.includes(sign);
+    const m = /^([-−+]?)([^\d.,−+-]*)(\d[\d.,]*)([^\d.,−-]*)$/.exec(part.replace(/\s/g, '')), sign = m && (m[2] + m[4]).toUpperCase(), ours = OUR_MONEY.includes(sign);
     if (!m || !(ours || OTHER_MONEY.test(sign))) return null;
     const clear = ours && !m[1] && /^(\d+|\d{1,3}(,\d{3})+)([.,]\d{1,2})?$/.test(m[3]), amount = clear ? parseAmount(m[3]) : null;
     return { amount, said: clear ? null : part, sure: sign !== '' || /[.,]\d{1,2}$/.test(m[3]) };
@@ -1961,7 +1961,7 @@
   const spaces = (s) => s.replace(/[\u00a0\u202f]/g, ' '), SPLIT = /[|;\t¦｜]/, LABEL = /^(?:date|day|when|time|amount|total|price|cost|merchant|shop|store|name|card)\s*[:=]\s*/i;
   const clean = (x) => x.replace(/^[\s"]+|[\s"]+$/g, '').replace(LABEL, '');
   // An amount and a shop with only a space between them, or nothing at all.
-  const CODE = '(?:CAD|USD|EUR|GBP|INR)', CENTS = '(?:CA)?\\$\\d[\\d,]*\\.\\d{2}', SUM = `[-−]?(?:(?:(?:CA|C|US|MX|AU|A|NZ|HK)?\\$|[€£₹¥]|${CODE}) ?\\d[\\d,]*(?:\\.\\d{1,2})?(?: ?${CODE})?|\\d[\\d,]*\\.\\d{2}(?: ?(?:\\$|${CODE}))?)`;
+  const CODE = '(?:CAD|USD|EUR|GBP|INR)', CENTS = '(?:CA)?\\$\\d[\\d,]*\\.\\d{2}', SUM = `[-−+]?(?:(?:(?:CA|C|US|MX|AU|A|NZ|HK)?\\$|[€£₹¥]|${CODE}) ?\\d[\\d,]*(?:\\.\\d{1,2})?(?: ?${CODE})?|\\d[\\d,]*\\.\\d{2}(?: ?(?:\\$|${CODE}))?)`;
   const TOGETHER = [`^(?<sum>${SUM}) (?<shop>.+)$`, `^(?<shop>.+?) (?<sum>${SUM})$`, `^(?<sum>${CENTS})(?<shop>\\D.*)$`, `^(?<shop>.*\\D)(?<sum>${CENTS})$`].map((re) => new RegExp(re));
   function pull(x) {
     const m = !readMoney(x) && TOGETHER.map((re) => re.exec(x)).find(Boolean);
@@ -1979,14 +1979,16 @@
     const all = rest.split(SPLIT).map(clean), parts = all.filter(Boolean);
     return parts.length === 1 && all.length < 4 ? pull(parts[0]) : parts; // from four on there is an empty part: something was left out
   }
-  // One payment: the line with its day, and the lines below it when each part has its own.
+  // One payment: the line with its day, and the lines below it when each part has its own. Wallet's notifications also tell
+  // of money that came `back`, with a plus in front, and of payments that were declined: `off`, so nothing was paid.
+  const DECLINED = /\b(?:declined|not approved|unsuccessful)\b/i;
   function readTap([first, ...more], today, kinds) {
     const s = spaces(first), on = findDay(s, kinds);
     if (!on || !on.date || on.date > today) return null;
     const beside = partsBeside(s, on), below = more.map((x) => clean(spaces(x))).filter(Boolean), parts = [...beside, ...(below.length === 1 && !beside.length ? pull(below[0]) : below)];
-    const sums = parts.map(readMoney), sure = sums.findIndex((x) => x && x.sure), n = sure >= 0 ? sure : sums.findIndex(Boolean), names = parts.filter((_, i) => i !== n);
-    const shop = (SPLIT.test(s) || below.length ? names[0] : names.join(', ')) || '';
-    return { date: on.date, time: on.time, clock: on.clock, amount: n < 0 ? null : sums[n].amount, said: n < 0 ? null : sums[n].said, shop, ...(n < 0 && !shop ? { empty: true } : {}) };
+    const sums = parts.map(readMoney), sure = sums.findIndex((x) => x && x.sure), n = sure >= 0 ? sure : sums.findIndex(Boolean), names = parts.filter((_, i) => i !== n), told = names.filter((x) => !DECLINED.test(x)), off = told.length < names.length;
+    const shop = (SPLIT.test(s) || below.length ? told[0] : told.join(', ')) || '';
+    return { date: on.date, time: on.time, clock: on.clock, amount: n < 0 ? null : sums[n].amount, said: n < 0 ? null : sums[n].said, shop, ...(n < 0 && !shop && !off ? { empty: true } : {}), ...(n >= 0 && /^\+/.test(parts[n]) ? { back: true } : {}), ...(off ? { off } : {}) };
   }
   // Every payment in the file. `id` is made of its line and how many like it came before, so it stays the same. `empty` is
   // a line with only its day: the shortcut ran, and there was no payment to write down.
@@ -2009,18 +2011,35 @@
       return x && !x.empty ? { id, raw, ...x } : { id, raw, bad: true, ...(x ? { empty: true, date: x.date } : {}) };
     });
   }
+  // The same payment can be in the file twice, moments apart: a first try was declined, or a second shortcut listens to what
+  // Wallet says. `again` leads from the later line to the one it repeats, two by two, so two coffees that both shortcuts saw
+  // are still two. `near` leads to one that is as much alike but has its repeat already.
+  const minute = (x) => daysBetween('2000-01-01', x.date) * 1440 + Number(x.clock.slice(0, 2)) * 60 + Number(x.clock.slice(3));
+  const nameOf = (s) => bare(s.split(/[,·–]/)[0]), sameShop = (a, b) => !a || !b || plain(a) === plain(b) || nameOf(a).some((w) => nameOf(b).includes(w)); // the town can stand behind it
+  const noSum = (x) => x.amount === null && x.said === null;
+  const alike = (a, b) => !!a.clock && !!b.clock && ![a, b].some((x) => x.back || x.off) && Math.abs(minute(a) - minute(b)) <= 10 && (noSum(a) || noSum(b) || (a.amount === b.amount && a.said === b.said)) && sameShop(a.shop, b.shop);
+  function doubles(all) {
+    const again = new Map(), other = new Map(), near = new Map();
+    all.forEach((x, i) => {
+      const like = all.slice(Math.max(0, i - 8), i).filter((y) => alike(x, y)), y = like.findLast((z) => !again.has(z.id) && !other.has(z.id));
+      if (y) { again.set(x.id, y); other.set(y.id, x); } else if (like.length) near.set(x.id, like.at(-1));
+    });
+    return { again, other, near };
+  }
   // What came after the last line that was dealt with. Each payment gets the kind a line by hand would get. `twin` is the
   // line that was typed by hand for it, and `known` says that it counts by itself, like a bill.
   function newTaps(L, text, today) {
     const all = readTaps(text, today), written = new Set(L.entries.map((e) => e.tap).filter(Boolean)), fresh = all.slice(all.findLastIndex((x) => x.id === L.taps.last) + 1).filter((x) => !written.has(x.id));
-    const byHand = L.entries.filter((e) => !e.tap && e.amount > 0), apart = (e, x) => Math.abs(daysBetween(e.date, x.date));
+    const { again, other, near } = doubles(all), byHand = L.entries.filter((e) => !e.tap && e.amount > 0), apart = (e, x) => Math.abs(daysBetween(e.date, x.date));
     return {
       last: all.length ? all.at(-1).id : L.taps.last, bad: fresh.filter((x) => x.bad && !x.empty).map((x) => x.raw), empty: fresh.filter((x) => x.empty).map((x) => x.raw),
-      list: fresh.filter((x) => !x.bad).map((x) => {
+      list: fresh.filter((x) => !x.bad).map((line) => {
+        const o = other.get(line.id), x = o ? { ...line, ...(noSum(line) ? { amount: o.amount, said: o.said } : {}), shop: line.shop || o.shop } : line; // what this line left out
         const cat = guessCat(x.shop, L), before = cat === 'car' && L.entries.findLast((e) => e.cat === 'car' && plain(e.note) === plain(x.shop)), car = cat === 'car' ? (before && before.car) || carKind(x.shop) || 'other' : null;
+        if (again.has(x.id)) return { ...x, cat, car, twin: null, known: null, again: again.get(x.id) };
         const twin = (x.amount && byHand.filter((e) => (e.whole || e.amount) === x.amount && apart(e, x) <= 1).sort((a, b) => apart(a, x) - apart(b, x))[0]) || null, by = x.amount && counted(L, x.shop, x.amount, x.date, car);
         if (twin) byHand.splice(byHand.indexOf(twin), 1);
-        return { ...x, cat, car, twin, known: by && by.by !== 'new' && by.by !== 'maybe' ? by : null };
+        return { ...x, cat, car, twin, known: by && by.by !== 'new' && by.by !== 'maybe' ? by : null, near: near.get(x.id) || null };
       }),
     };
   }
