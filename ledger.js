@@ -44,13 +44,15 @@ function wherePart(L, v) {
     leaks.total > 0 && h('p', { style: 'margin-top:16px' }, 'Going out quietly this month: ', h('span', { class: 'mark' }, cash(leaks.total)), ` on ${leaks.items.slice(0, 3).map((i) => i.name.toLowerCase()).join(', ')}. In a year that is `, cash(leaks.total * 12), '.'));
 }
 
+// A bill on the day it went out. It writes itself, like a loan payment.
+const billRow = (x) => { const b = App.state().bills.find((y) => y.id === x.id) || App.state().ended.find((y) => y.id === x.id); return h('li', null, h('button', { type: 'button', class: 'row', onclick: () => { if (App.state().bills.includes(b)) billCard(b); else if (b) endedCard(b); } }, h('span', null, h('span', { class: 'hand' }, x.name), h('span', { class: 'tag' }, x.state === 'out' ? 'bill, off your bank balance' : x.state === 'in' ? 'bill, before the balance you typed' : 'bill')), cash(x.amount))); };
 function linesByDay(L, v) {
-  const loans = C.loanLines(L, v.start, v.end < App.today ? v.end : App.today); // these write themselves
-  const days = [...new Set([...v.early, ...v.entries, ...loans].map((e) => e.date))].sort().reverse();
+  const bills = C.billLines(L, v.key, App.today).filter((x) => x.state !== 'coming' && x.date >= (v.from || v.start)), loans = C.loanLines(L, v.start, v.end < App.today ? v.end : App.today); // these write themselves
+  const days = [...new Set([...v.early, ...v.entries, ...loans, ...bills].map((e) => e.date))].sort().reverse();
   if (!days.length) return null;
   return part('Every line', days.map((d, i) => {
-    const list = [...v.early, ...v.entries].filter((e) => e.date === d), auto = loans.filter((x) => x.date === d), total = C.sum(list, (e) => e.amount) + C.sum(auto, (x) => x.paid);
-    const fold = panel('day-' + d, [cap(day(d)), h('span', { class: 'tag' }, cashText(C.r2(total)))], h('ul', { class: 'rows' }, list.map(entryRow), auto.map(loanRow)));
+    const list = [...v.early, ...v.entries].filter((e) => e.date === d), auto = loans.filter((x) => x.date === d), due = bills.filter((x) => x.date === d), total = C.sum(list, (e) => e.amount) + C.sum(auto, (x) => x.paid) + C.sum(due, (x) => x.amount);
+    const fold = panel('day-' + d, [cap(day(d)), h('span', { class: 'tag' }, cashText(C.r2(total)))], h('ul', { class: 'rows' }, list.map(entryRow), due.map(billRow), auto.map(loanRow)));
     fold.open = i < 3;
     return fold;
   }));
@@ -86,17 +88,20 @@ function stepPart(L, v) {
 }
 
 // ---------- bills ----------
+const seeSince = () => { App.tab = 'month'; App.ledgerKey = null; draw(); const el = document.getElementById('since'); if (el) el.open = true; (el || document.getElementById('bank')).scrollIntoView({ block: 'center' }); };
 const inMonth = (key) => monthName(key, { month: 'long' }), CHANGE = () => h('span', { class: 'link' }, 'change');
 function billsPart(L) {
   const now = App.today.slice(0, 7), loans = L.months[now].bills.filter((b) => b.kind === 'loan'), ending = L.ended.filter((b) => b.last >= now), over = L.ended.filter((b) => b.last < now).reverse();
   const rises = C.billRises(L, App.today), soon = C.renewals(L, App.today), flag = (b) => { const x = rises.find((y) => y.id === b.id && !y.coming), r = soon.find((y) => y.id === b.id); return [x && h('span', { class: 'mark small', style: 'margin-inline-start:8px;white-space:nowrap' }, `up ${cashText(x.more)}`), r && h('span', { class: 'tag' }, r.state === 'past' ? `renewed in ${inMonth(r.when)}` : `renews in ${inMonth(r.when)}`)]; };
   const about = (b) => (b.kind === 'sub' && b.used === false ? h('span', { class: 'mark small', style: 'margin-inline-start:8px' }, 'not used') : b.kind === 'sub' ? h('span', { class: 'tag' }, 'subscription') : null);
+  const states = C.billLines(L, now, App.today), gone = states.filter((x) => x.state !== 'coming'), where = (b) => { const x = states.find((y) => y.id === b.id); return x && h('span', { class: 'sub small', style: 'display:block' }, x.state === 'coming' ? `Goes out on ${shortDay(x.date)}` : x.state === 'out' ? `Went out on ${shortDay(x.date)}, ${cashText(x.left)} left in the bank` : x.state === 'in' ? `Went out on ${shortDay(x.date)}, already in the balance you typed` : `Went out on ${shortDay(x.date)}`, !x.day && '. It has no day yet, so the 1st counts'); };
   const line = (b, right, f, ...more) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('span', { class: 'hand' }, b.name), more), right));
-  const mine = L.bills.map((b) => (b.amount ? line(b, cash(b.amount), () => billCard(b), about(b), flag(b), b.next && h('span', { class: 'tag' }, `${cashText(b.next.amount)} from ${inMonth(b.next.from)}`), CHANGE()) : line(b, h('span', { class: 'sub' }, `from ${inMonth(b.next.from)}`), () => billCard(b), h('span', { class: 'tag' }, cashText(b.next.amount)), CHANGE())));
+  const mine = L.bills.map((b) => (b.amount ? line(b, cash(b.amount), () => billCard(b), about(b), flag(b), b.next && h('span', { class: 'tag' }, `${cashText(b.next.amount)} from ${inMonth(b.next.from)}`), CHANGE(), where(b)) : line(b, h('span', { class: 'sub' }, `from ${inMonth(b.next.from)}`), () => billCard(b), h('span', { class: 'tag' }, cashText(b.next.amount)), CHANGE())));
   const last = ending.map((b) => line(b, cash(b.amount), () => endedCard(b), h('span', { class: 'tag' }, b.last === now ? 'for the last time' : `until ${inMonth(b.last)}`), CHANGE()));
   const paid = loans.map((b) => line(b, cash(b.amount), () => go('ledger', 'debts'), h('span', { class: 'tag' }, 'this month')));
   const all = [...mine, ...last, ...paid], total = C.sum([...L.bills, ...ending, ...loans], (b) => b.amount), subs = C.sum(over.filter((b) => b.kind === 'sub'), (b) => b.amount);
   return partAt('bills', 'Bills every month', all.length ? [h('p', { class: 'sub small' }, 'Tap one to change it, or when it’s cancelled.'), h('ul', { class: 'rows' }, all, row(loans.length || ending.length || L.bills.some((b) => b.next) ? 'This month' : 'A month', cash(total), 'sum'))] : h('p', { class: 'sub' }, 'No bills yet.'),
+    gone.length > 0 && h('p', { class: 'sub small', style: 'margin-top:10px' }, L.bank.length ? [`${cashText(C.sum(gone, (x) => x.amount))} went out so far this month. `, h('button', { type: 'button', class: 'quiet', onclick: seeSince }, 'See it in the bank account')] : ['Type your bank balance once, and each bill comes off it on its day. ', h('button', { type: 'button', class: 'quiet', onclick: () => bankCard() }, 'Add my balance')]),
     carAskPart(L, true), h('div', { class: 'line', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'alt', onclick: () => billCard(null) }, 'Add a bill'), L.bills.some((b) => b.amount > 0 && C.comparable(b)) && h('button', { type: 'button', class: 'quiet', onclick: renewMonths }, 'When do they renew?')),
     over.length > 0 && h('div', { style: 'margin-top:16px' }, panel('ended', ['Cancelled or ended', h('span', { class: 'tag' }, over.length)], h('ul', { class: 'rows' }, over.map((b) => line(b, cash(b.amount), () => endedCard(b), h('span', { class: 'tag' }, `after ${monthName(b.last, { month: 'short', year: 'numeric' })}`)))),
       subs > 0 && h('p', { class: 'sub small' }, 'Without the subscriptions you cancelled, ', h('span', { class: 'mark' }, cash(subs * 12)), ' a year stays with you.'))));

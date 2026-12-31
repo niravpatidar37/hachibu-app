@@ -82,10 +82,25 @@ function cardsPart(v) {
 }
 function cardCard(d) {
   const x = C.creditView(App.state(), App.today).cards.find((y) => y.id === d.id), now = moneyBox(x.owed), f = inPlan(d);
-  openCard(d.name, [h('div', null, h('p', { class: 'sub' }, f ? 'Still on it' : `On it, as of ${day(x.seen)}`), h('span', { class: 'figure' }, cash(x.owed)), meter(x.used), h('p', { style: 'margin-top:8px' }, useText(x))),
-    changeOr(d), f && h('div', null, h('p', null, pace(d, f)), h('p', { class: 'sub', style: 'margin-top:6px' }, nextText(d, C.nextLoanPayment(d, App.today)))),
-    h('div', { class: 'inset' }, balanceForm(d, now, 'What the bank’s app shows now')), f && h('div', { class: 'inset' }, plusForm(d)), x.owed > 0 && h('div', { class: 'inset' }, extraForm(d, { amount: x.pay })),
-    !f && x.owed > 0 && !d.full && h('button', { type: 'button', class: 'alt', onclick: () => payForm(d) }, 'Write down what I pay on it')], true);
+  openCard(d.name, [h('div', null, h('p', { class: 'sub' }, f ? 'Still on it' : C.carried(d) && d.rate > 0 ? `On it, from the balance of ${day(x.seen)} with the interest and payments since` : `On it, as of ${day(x.seen)}`), h('span', { class: 'figure' }, cash(x.owed)), meter(x.used), h('p', { style: 'margin-top:8px' }, useText(x))),
+    x.owed > 0 && C.carried(d) && [statementPart(d), h('div', { class: 'inset' }, extraForm(d))], changeOr(d), f && h('div', null, h('p', null, pace(d, f)), h('p', { class: 'sub', style: 'margin-top:6px' }, nextText(d, C.nextLoanPayment(d, App.today)))),
+    h('div', { class: 'inset' }, balanceForm(d, now, 'What the bank’s app shows now')), f && h('div', { class: 'inset' }, plusForm(d)), x.owed > 0 && !C.carried(d) && h('div', { class: 'inset' }, extraForm(d, { amount: x.pay })), linesPanel(d),
+    !f && x.owed > 0 && !d.full && h('button', { type: 'button', class: 'alt', onclick: () => payForm(d) }, 'I pay a fixed amount every month')], true);
+}
+// The last statement with its minimum, and the next one with the interest that is on its way.
+function statementPart(d) {
+  const { wait, last, next } = C.cardDue(d, App.today), about = last.about ? 'about ' : '', late = last.due < App.today;
+  return h('div', null, h('ul', { class: 'rows' },
+    row([`Minimum of the ${shortDay(last.date)} statement`, h('span', { class: 'sub small', style: 'display:block' }, last.open > 0 ? [late ? h('span', { class: 'mark' }, `It was due about ${shortDay(last.due)}`) : `Due about ${shortDay(last.due)}. The statement has the exact day`, last.paid > 0 && `. ${cashText(last.paid)} of it is paid`] : 'Paid')], h('span', null, about, cash(last.least))),
+    row(['Interest since then', h('span', { class: 'sub small', style: 'display:block' }, `At ${d.rate}% a year, added on ${shortDay(next.date)}`)], cash(wait)),
+    row([`On the ${shortDay(next.date)} statement`, h('span', { class: 'sub small', style: 'display:block' }, `With ${cashText(next.interest)} of interest, if nothing else happens. Minimum then: about ${cashText(next.least)}`)], h('span', null, 'about ', cash(next.balance)), 'sum')),
+    h('p', { class: 'sub small', style: 'margin-top:8px' }, 'New purchases and fees aren’t in this. When you buy with the card, copy its new balance from the bank’s app below.', !d.statement && ' Add the day the statement closes under “Change it”. Until then the end of the month is used.'));
+}
+// What was paid and what interest came on top, each with the balance after it.
+function linesPanel(d) {
+  const list = C.cardLines(d, App.today).slice(-24).reverse();
+  return list.length > 0 && panel('card-lines', 'Payments and interest so far', h('ul', { class: 'rows' }, list.map((x) => h('li', null, h('span', null, h('span', { class: 'hand' }, x.posted ? 'Interest' : x.least ? 'Minimum payment' : 'Payment'), h('span', { class: 'tag' }, shortDay(x.date))),
+    h('span', { style: 'flex:none;text-align:end' }, x.posted ? ['+', cash(x.interest)] : cash(-x.paid), h('span', { class: 'sub small', style: 'display:block' }, `= ${cashText(x.left)}`))))));
 }
 const balanceForm = (d, box, label) => form(() => { const n = box.read(true); if (n === null) return; closeCard(); change((L) => C.cardBalance(L, d.id, n, App.today), `${d.name}: ${cashText(n)}.`); }, field(label, box), h('button', { class: 'alt' }, 'Write it down'));
 

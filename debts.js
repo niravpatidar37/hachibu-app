@@ -77,10 +77,11 @@ function debtRow(d) {
   const next = C.nextLoanPayment(d, App.today), f = inPlan(d), off = next && C.r2(next.paid - next.interest), small = (...x) => h('span', { class: 'sub small' }, x);
   return h('li', null, h('button', { type: 'button', onclick: () => loanCard(d) }, daruma(false), h('span', null,
     h('span', { class: 'pair' }, h('span', { class: 'hand' }, d.name), cash(C.owed(d, App.today))),
-    !next ? small(d.rate > 0 ? `No regular payment. At ${d.rate}%, leaving it costs about ${cashText(monthlyCost(d))} a month.` : 'No regular payment, and no interest.') : off <= 0 ? small('The payment does not cover the interest, so this grows.')
+    !next ? small(C.carried(d) && d.rate > 0 ? nextStatement(d) : d.rate > 0 ? `No regular payment. At ${d.rate}%, leaving it costs about ${cashText(monthlyCost(d))} a month.` : 'No regular payment, and no interest.') : off <= 0 ? small('The payment does not cover the interest, so this grows.')
       : [split(off, next.interest), small(`${shortDay(next.date)}: ${cashText(next.paid)}. `, h('b', null, cashText(off)), ' comes off, ', h('b', null, cashText(next.interest)), ` is interest at ${d.rate}%.`)],
     f && f.end && toGo(f), d.plus > 0 && f && f.end && keeps(d), h('span', { class: 'link', style: 'margin:4px 0 0' }, 'change or remove'))));
 }
+const nextStatement = (d) => { const { last, next } = C.cardDue(d, App.today); return `${last.open > 0 && last.due >= App.today ? `Minimum ${cashText(last.open)}, due about ${shortDay(last.due)}. ` : ''}On ${shortDay(next.date)} about ${cashText(next.interest)} of interest is added.`; };
 const lastMonth = (day, o) => (day ? monthName(day.slice(0, 7), o) : 'never');
 const inPlan = (d) => C.together(App.state(), App.today).of[d.id]; // its last day, its lines, and what joins it
 // How much sooner: in payments for a single loan, in months for all of them together.
@@ -118,9 +119,10 @@ function yearsPart(L, d) {
 const monthlyCost = (d) => C.r2(C.owed(d, App.today) * d.rate / 1200);
 
 // Payments the loan makes by itself, shown on the day they went out.
-const loanRow = (x) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => { const d = App.state().debts.find((y) => y.id === x.debt); if (x.extra) sentCard(x); else if (d.done) paidOffCard(d); else loanCard(d); } }, h('span', null, h('span', { class: 'hand' }, x.name), h('span', { class: 'tag' }, x.extra ? 'extra, from savings' : `with the bills, ${cashText(x.interest)} interest`)), cash(x.paid)));
+const loanRow = (x) => h('li', null, h('button', { type: 'button', class: 'row', onclick: () => { const d = App.state().debts.find((y) => y.id === x.debt); if (x.extra) sentCard(x); else if (d.done) paidOffCard(d); else loanCard(d); } }, h('span', null, h('span', { class: 'hand' }, x.name), h('span', { class: 'tag' }, x.extra ? (fromSaved(x) ? 'extra, from savings' : 'payment on the card') : `with the bills, ${cashText(x.interest)} interest`)), cash(x.paid)));
 
-const sentCard = (x) => openCard(`Extra on ${called(x)}`, [h('p', null, cash(x.paid), ' from savings, ', day(x.date), '. Removing it puts the money back in savings and on the loan.'),
+const fromSaved = (x) => App.state().savings.some((y) => y.ref === x.extra);
+const sentCard = (x) => openCard(fromSaved(x) ? `Extra on ${called(x)}` : `Paid on ${called(x)}`, [h('p', null, cash(x.paid), fromSaved(x) ? ' from savings, ' : ' ', day(x.date), fromSaved(x) ? '. Removing it puts the money back in savings and on the loan.' : '. Removing it puts it back on the card.'),
   h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((L) => C.removeEntry(L, x.extra), 'Line removed.'); } }, 'Remove this line')]);
 
 // ---------- one loan ----------
@@ -194,14 +196,20 @@ function plusForm(d, look = () => {}) {
 // The ledger only counts: the real payment has to change as well.
 const REAL = 'Change the real payment too';
 // Something sent on top. On a card it may pay for things that are in the ledger already.
-function extraForm(d, { alone = false, amount = 0, from = d.limit && d.full ? 'written' : 'month' } = {}) {
+function extraForm(d, { alone = false, amount = 0, from = d.limit && d.full ? 'written' : 'month', own = false } = {}) {
   const L = App.state(), v = C.monthView(L, App.today.slice(0, 7), App.today), have = C.savings(L), living = C.goals(L, App.today).living, all = C.payoffToday(d, App.today), card = !!d.limit;
-  const n = moneyBox(Math.min(amount, all), { oninput: () => show() }), out = h('p', { class: 'sub small', 'aria-live': 'polite' });
+  const due = C.carried(d) && all > 0 && C.cardDue(d, App.today), least = due ? due.last.open : 0; // a card that isn't paid in full: was it the minimum, or more?
+  let kind = least > 0 && !amount && !own ? 'least' : 'own';
+  const n = moneyBox(kind === 'least' ? least : Math.min(amount, all), { oninput: () => { if (kind === 'all') which.set(kind = 'own'); show(); } }), out = h('p', { class: 'sub small', 'aria-live': 'polite' });
   const where = choices([card && ['written', 'For things already written here'], ['month', 'From this month'], ['savings', 'From savings']].filter(Boolean), from, () => show(), 'Where it comes from');
+  const which = due && choices([least > 0 && ['least', `The minimum, ${cashText(least)}`], ['own', 'Another amount'], ['all', `All of it, ${cashText(all)}`]].filter(Boolean), kind, (x) => { kind = x; n.input.value = x === 'own' ? '' : C.money(x === 'all' ? all : least).digits; if (x === 'own') n.input.focus(); show(); }, 'What you paid');
+  const hint = h('p', { class: 'sub small' }, 'Does your statement name another minimum? Then write that amount.');
   const show = () => {
+    hint.hidden = kind !== 'least';
     const a = Math.min(C.parseAmount(n.input.value) || 0, all), saves = a && d.pay ? interestSpared(d, a) : 0, short = where.value === 'savings' && a > 0 && have - a < living;
     put(out, { savings: `You have ${cashText(have)} in savings. `, month: `${cashText(Math.max(0, v.left))} left this month. ${card ? 'This is for older debt on the card. What you wrote down here when you bought it is counted already. ' : ''}`, written: 'Your month stays as it is: you wrote those down when you bought them. ' }[where.value],
-      a > 0 && a === all && 'That clears it. ', a < all && saves > 0 && `Sent today, it keeps ${cashText(saves)} of interest with you. `, a < all && a > 0 && card && `That leaves ${usedAfter(d, a)}% of the limit in use. `, short && h('span', { class: 'mark' }, `That leaves less than a month of living (${cashText(round(living))}) in savings. Keep at least that.`),
+      a > 0 && a === all && 'That clears it. ', a > 0 && a === all && due && due.wait >= 0.01 && `The next statement can still bring about ${cashText(due.wait)} of interest from the days before. `,
+      due && a > 0 && a < all && `Still on it after that: ${cashText(C.r2(all - a))}. `, kind === 'own' && a > 0 && a < least && a < all && h('span', { class: 'mark' }, `That is ${cashText(C.r2(least - a))} less than the minimum. `), due && a > 0 && a < all && d.rate > 0 && paceText(d, kind === 'least' ? 0 : a), a < all && saves > 0 && `Sent today, it keeps ${cashText(saves)} of interest with you. `, a < all && a > 0 && card && `That leaves ${usedAfter(d, a)}% of the limit in use. `, short && h('span', { class: 'mark' }, `That leaves less than a month of living (${cashText(round(living))}) in savings. Keep at least that.`),
       where.value === 'month' && a > Math.max(0, v.left) && h('span', { class: 'mark' }, `That is ${cashText(C.r2(a - Math.max(0, v.left)))} more than the month has left.`));
   };
   show();
@@ -211,8 +219,15 @@ function extraForm(d, { alone = false, amount = 0, from = d.limit && d.full ? 'w
     n.input.classList.toggle('bad', pays === 'savings' && Math.min(a, all) > have);
     if (pays === 'savings' && Math.min(a, all) > have) return;
     closeCard();
-    change((X) => C.payExtra(X, d.id, a, pays, App.today), `${cashText(Math.min(a, all))} off ${called(d)}.`);
-  }, !alone && h('h3', null, card ? 'I paid some of it' : 'Send something extra now'), field('How much', n), where, out, h('button', { class: alone ? 'go' : 'alt' }, card ? 'I paid it' : 'I sent it'));
+    change((X) => C.payExtra(X, d.id, a, pays, App.today, kind === 'least'), due ? `${kind === 'least' ? 'Minimum paid' : 'Written'}: ${cashText(Math.min(a, all))} off ${called(d)}. Still on it: ${cashText(C.r2(all - Math.min(a, all)))}.` : `${cashText(Math.min(a, all))} off ${called(d)}.`);
+  }, !alone && h('h3', null, card ? (due ? 'What did you pay?' : 'I paid some of it') : 'Send something extra now'), which, field('How much', n), hint, where, out, h('button', { class: alone ? 'go' : 'alt' }, card ? 'I paid it' : 'I sent it'));
+}
+// What a payment like this does when it is made every month, next to paying only the minimum.
+const howLong = (m) => (m < 24 ? count(m, 'month') : `${Math.floor(m / 12)} years`);
+function paceText(d, n) {
+  const least = C.cardPace(d, App.today), x = n && C.cardPace(d, App.today, n);
+  if (!n) return least ? `With only the minimum each month it takes about ${howLong(least.months)} and ${cashText(round(least.interest))} of interest. ` : '';
+  return x ? `The same every month clears it in about ${howLong(x.months)}, with ${cashText(round(x.interest))} of interest. ` : 'The same every month would not even cover the interest. ';
 }
 const usedAfter = (d, n) => { const X = structuredClone(App.state()); C.payExtra(X, d.id, n, 'written', App.today); return C.creditView(X, App.today).cards.find((x) => x.id === d.id).used; };
 // What sending `n` today saves over the rest of the loan, against leaving everything as it is.
@@ -222,7 +237,7 @@ function interestSpared(d, n) {
   const now = C.together(X, App.today), ended = Object.keys(was.of).filter((id) => was.of[id].end);
   return ended.length && ended.every((id) => !now.of[id] || now.of[id].end) ? Math.max(0, C.r2(was.interest - (now.interest || 0))) : 0;
 }
-const extraCard = (d, amount, from, why) => openCard(d.limit ? `Paying ${called(d)}` : d.pay ? `Something extra on ${called(d)}` : `Paying ${called(d)} back`, [why && h('p', null, why), extraForm(d, { alone: true, amount, from })], !!why);
+const extraCard = (d, amount, from, why, own) => openCard(d.limit ? `Paying ${called(d)}` : d.pay ? `Something extra on ${called(d)}` : `Paying ${called(d)} back`, [why && h('p', null, why), extraForm(d, { alone: true, amount, from, own })], !!why);
 
 // ---------- writing one down ----------
 const LOAN_PAY = { how: 'How often you pay', amount: 'One payment', hint: 'What the lender takes each time.', date: 'The next payment', one: 'Payment day', two: ['First payment', 'Second payment'] };
@@ -239,6 +254,7 @@ function debtForm(d, pick, paying) {
   const owes = moneyBox(d ? C.owed(d, App.today) : 0), rate = h('input', { type: 'text', inputmode: 'decimal', maxlength: 6, value: d && (d.rate || !d.full) ? d.rate : '' }), borrowed = moneyBox(d && d.start > C.owed(d, App.today) ? d.start : 0), limit = moneyBox(d && d.limit);
   const statement = h('select', null, h('option', { value: '' }, 'I don’t know yet'), DAYS.map((x) => h('option', { value: x, selected: !!d && d.statement === x }, nth(x))));
   const auto = check(!!d && d.auto), full = check(!!d && d.full, () => show()), car = check(d ? C.isCar(d) : kind === 'loan', () => { car.told = true; });
+  const least = h('select', null, [['', '$10 plus the interest'], [2, '2% of the balance, at least $10'], [3, '3% of the balance, at least $10'], [5, '5% of the balance, at least $10']].map(([v, text]) => h('option', { value: v, selected: !!d && (d.least || '') === v }, text)));
   const old = d && !d.done && d.pay, begin = (every) => old || { every, amount: 0, date: null };
   const pay = payEditor(begin('2weeks'), () => {}, LOAN_PAY), cardPay = payEditor(begin(paying ? 'month' : 'none'), () => show(), CARD_PAY);
   // That payment may be in the list of bills already. `like` is what such a bill tends to be called.
@@ -247,11 +263,11 @@ function debtForm(d, pick, paying) {
   const autoText = h('span'), rateField = field('Yearly interest, %', rate, ' ');
   const RATE = { loan: 'On the loan agreement.', card: 'On the statement, often around 20.', other: 'Leave it empty if there is none.' };
   const loanOnly = h('div', { class: 'stack' }, pay, billField(bills.loan), h('div', { class: 'grid2' }, field('What you borrowed at the start', borrowed, 'Only to show how far you are. Leave it empty if you don’t know.')), tick(car, 'This is the loan for the car'));
-  const cardBill = billField(bills.card), fixed = h('div', { class: 'stack' }, h('h3', null, 'What you pay to clear it'), cardPay, cardBill);
-  const cardOnly = h('div', { class: 'stack' }, h('div', { class: 'grid2' }, field('Its limit', limit, paying && !(d && d.limit) && 'For the Credit page. Leave it empty if you don’t know it.'), field('Day the statement closes', statement, 'On the statement, called closing or statement date.')), tick(full, 'I pay it in full every month'), fixed);
+  const cardBill = billField(bills.card), fixed = h('div', { class: 'stack' }, h('h3', null, 'What you pay to clear it'), cardPay, cardBill), leastField = field('How the bank works out the minimum', least, 'On the statement or in the card agreement. $10 plus the interest is usual at RBC, TD, CIBC, BMO and Tangerine. In Quebec it is 5%.');
+  const cardOnly = h('div', { class: 'stack' }, h('div', { class: 'grid2' }, field('Its limit', limit, paying && !(d && d.limit) && 'For the Credit page. Leave it empty if you don’t know it.'), field('Day the statement closes', statement, 'On the statement, called closing or statement date.')), tick(full, 'I pay it in full every month'), leastField, fixed);
   const show = () => {
     loanOnly.hidden = kind !== 'loan'; cardOnly.hidden = kind !== 'card'; auto.parentElement.hidden = kind === 'other'; rateField.hidden = kind === 'card' && full.checked; rateField.lastChild.textContent = RATE[kind];
-    fixed.hidden = full.checked; if (cardBill) cardBill.hidden = cardPay.draft().every === 'none';
+    fixed.hidden = leastField.hidden = full.checked; if (cardBill) cardBill.hidden = cardPay.draft().every === 'none';
     autoText.textContent = kind === 'card' ? 'At least the minimum leaves my account by itself' : 'The payment leaves my account by itself';
     if (!named) { name.value = DEBT_NAME[kind]; if (!car.told) car.checked = kind === 'loan'; }
   };
@@ -263,7 +279,7 @@ function debtForm(d, pick, paying) {
     rate.classList.toggle('bad', !ok);
     if (a === null || !ok || p === null || top === null || start === null) return;
     closeCard();
-    const next = { name: name.value.trim() || 'Debt', balance: a, rate: noRate ? 0 : x, pay: p || null, bill: p && bills[kind] ? bills[kind].value : null, borrowed: start, limit: top || null, statement: kind === 'card' && statement.value ? Number(statement.value) : null, full: kind === 'card' && full.checked, auto: kind !== 'other' && auto.checked, car: kind === 'loan' && car.checked };
+    const next = { name: name.value.trim() || 'Debt', balance: a, rate: noRate ? 0 : x, pay: p || null, bill: p && bills[kind] ? bills[kind].value : null, borrowed: start, limit: top || null, statement: kind === 'card' && statement.value ? Number(statement.value) : null, full: kind === 'card' && full.checked, auto: kind !== 'other' && auto.checked, least: kind === 'card' && least.value ? Number(least.value) : null, car: kind === 'loan' && car.checked };
     const write = (X) => { if (d) C.changeDebt(X, d.id, next, App.today); else C.addDebt(X, next, App.today); };
     change(write, d ? (p && !old ? endsNow(d, write) : 'Changed.') : p ? `${next.name} is in the ledger. Its payments count with the bills from now on.` : `${next.name} is in the ledger.`);
   }, !settled && choices([['loan', 'A loan with payments'], ['card', 'A credit card or line of credit'], ['other', 'Something else']], kind, (x) => { kind = x; show(); }, 'What kind of debt'),

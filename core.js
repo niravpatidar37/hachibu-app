@@ -718,12 +718,13 @@
   // ---------- loans and debts ----------
   // A loan with a regular payment runs by itself. What is owed on any day is worked out from the last
   // balance you wrote down, the payments since then and anything extra you sent, so there is nothing
-  // to tick off, and taking an extra payment back simply undoes it. A debt without regular payments,
-  // like a card, stays at the balance you wrote, less what you sent.
+  // to tick off, and taking an extra payment back simply undoes it. A debt without regular payments
+  // stays at the balance you wrote, less what you sent. A card that isn't paid in full gets its interest
+  // on the day its statement closes, see `followCard`.
   const LONGEST = 40; // years to look ahead before saying a loan never ends at this pace
   const PER_YEAR = { week: 52, '2weeks': 26, twice: 24, month: 12 };
   const rateOf = (d) => (d.pay ? Math.round(d.rate * 1000) : 0);
-  const blankDebt = (today, balance) => ({ on: today, from: today, since: today, start: balance, pay: null, plus: 0, extra: [], log: [], done: null });
+  const blankDebt = (today, balance) => ({ on: today, from: today, since: today, start: balance, pay: null, plus: 0, extra: [], log: [], done: null, wait: 0, runs: null, least: null });
   const tidy = (d, today) => { for (const [k, v] of Object.entries(blankDebt(today, d.balance))) if (d[k] === undefined) d[k] = v; };
   // `pay.date` is the next payment as it was typed, so nothing goes out between `after` and that day.
   function* payDates(pay, after) {
@@ -733,11 +734,45 @@
   // The payments of a month from before the loan was written down. They are taken as paid, unless the first one was still to come.
   const paidBefore = (d, p) => (d.pay && !(d.pay.date && addDays(d.pay.date, d.pay.every === 'week' ? -7 : -14) > d.since) ? paydaysIn(d.pay, p).filter((x) => x <= d.since) : []);
 
+  // A card with money left on it. Banks count its interest by the day and add it on the day the statement closes, so
+  // a payment comes off the balance at once, the way the bank shows it. `wait` is the interest (in cents) that is
+  // counted but not added yet, up to the day `runs`. A balance that was typed says nothing about that interest, so it
+  // counts from the statement before. Without a statement day the end of the month stands in for it.
+  const carried = (d) => !!d.limit && !d.pay && !d.full;
+  const closeOn = (d, key) => { const p = shiftPeriod(key, 0); return `${p.key}-${pad(Math.min(d.statement || 31, p.days))}`; };
+  // The last statement on or before a day, or the one `n` months from it.
+  function closes(d, date, n = 0) {
+    const key = date.slice(0, 7), here = closeOn(d, key) > date ? n - 1 : n;
+    return closeOn(d, shiftPeriod(key, here).key);
+  }
+  const cardRate = (d) => Math.round(d.rate * 1000);
+  function followCard(d, until, sent) {
+    const lines = [];
+    let left = cents(d.balance), wait = d.wait || 0, last = d.runs || closes(d, d.on), next = closes(d, d.on, 1);
+    const grow = (date) => { if (date > last) { wait += Rules.interest(left, cardRate(d), daysBetween(last, date)); last = date; } };
+    while (left || sent.length) {
+      if (sent.length && sent[0].date <= next) {
+        const x = sent.shift(), after = Rules.leftAfter(left, cents(x.amount));
+        grow(x.date);
+        lines.push({ date: x.date, paid: (left - after) / 100, interest: 0, left: after / 100, extra: x.id, ...(x.least ? { least: true } : {}) });
+        left = after;
+        if (!left) wait = 0; // paid off as the bank shows it. A last bit of interest can still come, and the form says so
+      } else if (next <= until) {
+        grow(next);
+        left += wait;
+        if (wait) lines.push({ date: next, paid: 0, interest: wait / 100, left: left / 100, extra: null, posted: true });
+        wait = 0; next = closes(d, next, 1);
+      } else break;
+    }
+    return { left: left / 100, last, lines, wait };
+  }
+
   // Interest runs from the day `on`, and regular payments count after the day `from`.
   // Every payment from the last written balance up to and including `until`. `left` is owed that day,
   // `last` is the day of the last payment, and `extra` on a line is the id of a payment you added.
   function follow(d, until) {
     const lines = [], sent = d.extra.filter((x) => x.date <= until).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    if (carried(d)) return followCard(d, until, sent);
     let left = cents(d.balance), last = d.on;
     const pay = (date, n, extra) => {
       const cost = Rules.interest(left, rateOf(d), Math.max(0, daysBetween(last, date))), after = Rules.leftAfter(left + cost, n);
@@ -757,6 +792,7 @@
   // What it takes to be rid of it today: the balance and the interest since the last payment.
   function payoffToday(d, today) {
     const now = follow(d, today);
+    if (carried(d)) return now.left;
     return (cents(now.left) + Rules.interest(cents(now.left), rateOf(d), Math.max(0, daysBetween(now.last, today)))) / 100;
   }
   // A card paid in full every month is not a debt. It only matters for the credit score.
@@ -868,7 +904,7 @@
   // What went out to loans in a stretch of days. Extras paid from the month are lines in the ledger already.
   function loanLines(L, from, to) {
     const written = new Set(L.entries.map((e) => e.id));
-    return L.debts.flatMap((d) => [...d.log, ...follow(d, to).lines].filter(within(from, to)).filter((x) => !written.has(x.extra)).map((x) => ({ ...x, debt: d.id, name: d.name })));
+    return L.debts.flatMap((d) => [...d.log, ...follow(d, to).lines].filter(within(from, to)).filter((x) => !x.posted && !written.has(x.extra)).map((x) => ({ ...x, debt: d.id, name: d.name })));
   }
   // What payments come to in a month, on average. Counted in cents, so that half a cent goes up.
   const aMonth = (pays) => Math.round(pays.reduce((t, [n, every]) => t + cents(n) * PER_YEAR[every], 0) / 12) / 100;
@@ -878,14 +914,14 @@
   function settle(d, today) {
     const now = follow(d, today);
     d.log.push(...now.lines);
-    Object.assign(d, { balance: now.left, on: now.last, from: today, extra: [] });
+    Object.assign(d, { balance: now.left, from: today, extra: [] }, now.lines.length ? { on: now.last, runs: now.last, wait: now.wait || 0 } : {});
   }
   // `bill` is the one in the list of bills that was this loan's payment, so it isn't counted twice.
   // `borrowed` is what the loan was at the very start, so the progress shown is the real one.
   // Only a card or a line of credit has a `limit`. `statement` is the day of the month its balance is reported.
-  function addDebt(L, { name, balance, rate, pay, bill, borrowed, limit, statement, full, auto, car }, today) {
+  function addDebt(L, { name, balance, rate, pay, bill, borrowed, limit, statement, full, auto, car, least }, today) {
     const id = uid();
-    L.debts.push({ ...blankDebt(today, balance), start: Math.max(balance, borrowed || 0), id, name, balance, rate, pay: pay || null, limit: limit || null, statement: statement || null, full: !!full, auto: !!auto, car, seen: today });
+    L.debts.push({ ...blankDebt(today, balance), start: Math.max(balance, borrowed || 0), id, name, balance, rate, pay: pay || null, limit: limit || null, statement: statement || null, full: !!full, auto: !!auto, car, least: least || null, seen: today });
     takeBill(L, L.debts.at(-1), bill);
     return id;
   }
@@ -911,15 +947,16 @@
     if (mistake && d.wasBill) L.bills.push(d.wasBill);
     ensureMonth(L, today);
   }
-  function changeDebt(L, id, { name, balance, rate, pay, plus, bill, borrowed, limit, statement, full, auto, car }, today) {
+  function changeDebt(L, id, { name, balance, rate, pay, plus, bill, borrowed, limit, statement, full, auto, car, least }, today) {
     const d = L.debts.find((x) => x.id === id);
     settle(d, today);
+    if ((full !== undefined && !!full !== !!d.full) || (limit && !d.limit)) Object.assign(d, { on: d.pay ? d.on : today, runs: null, wait: 0 }); // it starts or stops being a card with interest today
     if (d.done && d.limit && balance > 0) Object.assign(d, { pay: null, plus: 0 }); // a card in use again: the old payment ended with the old debt
     // A balance you copy from the lender counts from today, and replaces whatever was worked out here.
-    if (balance !== undefined && balance !== d.balance) { Object.assign(d, { balance, on: today, start: Math.max(d.start, balance) }); for (const x of d.log) x.fixed = true; }
+    if (balance !== undefined && balance !== d.balance) { Object.assign(d, { balance, on: today, start: Math.max(d.start, balance), runs: null, wait: 0 }); for (const x of d.log) x.fixed = true; }
     else if (balance !== undefined && pay && !d.pay) d.on = today; // no payments until now, so what you confirm is what you owe today
     if (balance !== undefined) d.seen = today;
-    for (const [k, v] of Object.entries({ name, rate, pay, plus, limit, statement, full, auto, car })) if (v !== undefined) d[k] = v;
+    for (const [k, v] of Object.entries({ name, rate, pay, plus, limit, statement, full, auto, car, least })) if (v !== undefined) d[k] = v;
     if (!d.pay) d.plus = 0;
     if (borrowed) d.start = Math.max(borrowed, d.balance);
     if (d.balance > 0) d.done = null;
@@ -934,10 +971,11 @@
   }
   // Something extra, from this month's money or out of savings. Never more than what is owed. On a card
   // it may also cover what is already written down as spent ('written'), so it is not counted twice.
-  function payExtra(L, id, n, from, today) {
-    const d = L.debts.find((x) => x.id === id), paid = Math.min(n, payoffToday(d, today)), ref = uid(), note = `Extra on ${d.name}`;
+  // `least` says it was the minimum of a card.
+  function payExtra(L, id, n, from, today, least) {
+    const d = L.debts.find((x) => x.id === id), paid = Math.min(n, payoffToday(d, today)), ref = uid(), note = !d.limit ? `Extra on ${d.name}` : least ? `Minimum payment on ${d.name}` : `Payment on ${d.name}`;
     if (!(paid > 0)) return 0;
-    d.extra.push({ id: ref, date: today, amount: paid });
+    d.extra.push({ id: ref, date: today, amount: paid, ...(least ? { least: true } : {}) });
     if (from === 'savings') L.savings.push({ id: uid(), date: today, amount: paid, kind: 'out', note, ref });
     else if (from !== 'written') L.entries.push({ id: ref, date: today, amount: paid, cat: 'debt', note, debt: id });
     return paid;
@@ -981,7 +1019,7 @@
   const byYear = (lines) => [...new Set(lines.map((x) => x.date.slice(0, 4)))].map((year) => { const own = lines.filter((x) => x.date.startsWith(year)); return { year, paid: sum(own, (x) => x.paid), interest: sum(own, (x) => x.interest), left: own.at(-1).left }; });
   function paidSoFar(d, today) {
     const lines = [...d.log, ...follow(d, today).lines].filter((x) => x.date <= today);
-    return { paid: sum(lines, (x) => x.paid), interest: sum(lines, (x) => x.interest), payments: lines.filter((x) => !x.extra).length };
+    return { paid: sum(lines, (x) => x.paid), interest: sum(lines, (x) => x.interest), payments: lines.filter((x) => !x.extra && !x.posted).length };
   }
   // All debts in one look, the dearest first. `end` is the day the last one is gone, and `stuck` are
   // the ones that never get there: no payments, or payments that don't cover the interest. With
@@ -1029,6 +1067,47 @@
     const now = owed(d, today);
     return { id: d.id, name: d.name, owed: now, limit: d.limit, used: usedOf(now, d.limit), pay: Rules.payUnder(cents(now), cents(d.limit), UNDER) / 100, statement: statementDay(d, today), seen: d.seen || d.on, full: d.full, auto: d.auto };
   }
+  // ---------- a card's statement ----------
+  // The two ways FCAC describes: a flat amount plus the interest ("$10 plus", the big banks outside Quebec), or a
+  // share of the balance with $10 as the least. In Quebec that share is 5%. `d.least` is the share, or null for $10 plus.
+  const LEAST = 10, DUE = 21; // dollars; days after the statement, the shortest the Bank Act allows
+  const leastOf = (d, balance, interest) => r2(Math.min(balance, d.least ? Math.max(LEAST, balance * d.least / 100) : LEAST + interest));
+  const cardLines = (d, today) => [...d.log, ...follow(d, today).lines].filter((x) => x.date <= today);
+  // The last statement and the next one. `about`: that one was before its balance was written down here, so it is worked
+  // out from the balance now. `open` is what is still to pay of the minimum.
+  function cardDue(d, today) {
+    const lines = cardLines(d, today), now = follow(d, today), date = closes(d, today), before = closes(d, date, -1), next = closes(d, today, 1);
+    const cycle = lines.filter((x) => x.date > before && x.date <= date), known = sum(cycle, (x) => x.interest), sent = lines.filter((x) => x.paid > 0 && x.date >= date);
+    const balance = r2(balanceOn(d, date) + sum(sent.filter((x) => x.date === date), (x) => x.paid)), interest = known || Rules.interest(cents(balance), cardRate(d), daysBetween(before, date)) / 100;
+    const least = leastOf(d, balance, interest), paid = sum(sent, (x) => x.paid), end = follow(d, next), added = sum(end.lines.filter((x) => x.date > date), (x) => x.interest);
+    return {
+      wait: carried(d) ? (now.wait + (now.left ? Rules.interest(cents(now.left), cardRate(d), Math.max(0, daysBetween(now.last, today))) : 0)) / 100 : 0,
+      last: { date, balance, interest, least, about: d.since > date || !known, due: addDays(date, DUE), paid, open: sent.some((x) => x.least) ? 0 : r2(Math.max(0, Math.min(now.left, least - paid))) },
+      next: { date: next, interest: added, balance: end.left, least: leastOf(d, end.left, added) },
+    };
+  }
+  // How long a card takes with only the minimum each month, or with the same `monthly` amount, when nothing new is
+  // bought with it. Null when it never ends.
+  function cardPace(d, today, monthly = 0) {
+    let left = cents(owed(d, today)), cost = 0, at = closes(d, today), months = 0;
+    for (; left && months < 1200; months++) {
+      const next = closes(d, at, 1), some = Rules.interest(left, cardRate(d), daysBetween(at, next)), all = left + some;
+      const n = monthly ? cents(monthly) : cents(leastOf(d, all / 100, some / 100));
+      if (n <= some) return null;
+      cost += some; left = Rules.leftAfter(all, n); at = next;
+    }
+    return left ? null : { months, interest: cost / 100 };
+  }
+  // From a week before the day a minimum is due until two days after it: then the next statement is close, and that
+  // comes first. A statement from before the card was written down isn't asked about once its day has passed.
+  function leastStep(L, today) {
+    for (const d of L.debts.filter((x) => carried(x) && owed(x, today) > 0)) {
+      const { last } = cardDue(d, today);
+      if (last.open > 0 && d.leastSkip !== last.date && today >= addDays(last.due, -7) && today <= addDays(last.due, last.about ? 0 : 2)) return { id: 'least', debt: d, last };
+    }
+    return null;
+  }
+  const skipLeast = (L, id, date) => { L.debts.find((d) => d.id === id).leastSkip = date; };
   // The balance you read in the bank's app.
   const cardBalance = (L, id, n, today) => changeDebt(L, id, { balance: n }, today);
   const skipStatement = (L, id, date) => { L.debts.find((d) => d.id === id).skip = date; };
@@ -1432,6 +1511,18 @@
     }
     for (const x of loanLines(L, addDays(a.date, -CLOSED_AT_MOST), b.date)) if (!x.extra && a.cards[x.debt] === undefined && itself(x.debt, x.date)) add(x.date, 'loan', x.name, -x.paid);
     return out.sort((x, y) => byDate(x, y) || (y.kind === 'pay') - (x.kind === 'pay')); // on payday the pay comes first
+  }
+
+  // The bills of a month and what became of each: 'out' of the bank balance, 'in' the balance that was typed, still
+  // 'coming', or just 'gone' while no balance is known. Only from the day the page began.
+  function billLines(L, key, today) {
+    const m = L.months[key], p = shiftPeriod(key, 0);
+    if (!m || !m.bills) return [];
+    const b = bankNow(L, today), moved = b && b.now !== null ? b.moves : [], known = b && b.now !== null;
+    return m.bills.filter(goesOut).filter((x) => x.amount > 0).map((x) => {
+      const date = billDay(x, p), out = moved.find((e) => e.bill === x.id && e.date === date);
+      return { id: x.id, name: x.name, amount: x.amount, date, day: !!x.day, left: out ? out.left : null, state: out ? 'out' : date > today ? 'coming' : known && date <= b.on ? 'in' : 'gone' };
+    }).filter((x) => x.date >= L.started).sort(byDate);
   }
 
   // What the lines missed between two balances: less than nothing when money went out that nobody wrote
@@ -2095,6 +2186,8 @@
     if (want) return { id: 'want', want };
     const debt = L.debts.find((d) => !d.done && !d.full && !owed(d, today));
     if (debt) return { id: 'freed', debt };
+    const least = leastStep(L, today);
+    if (least) return least;
     const card = statementStep(L, today);
     if (card) return card;
     const again = renewals(L, today)[0];
@@ -2122,7 +2215,7 @@
     wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
     changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, moveOver, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
     owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
-    UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, cardBalance, skipStatement, creditView,
+    UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, carried, leastOf, cardLines, cardDue, cardPace, skipLeast, billLines, cardBalance, skipStatement, creditView,
     readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, sameCover, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     CAR_LOSS, thingNow, addThing, changeThing, dropThing, noteDay, worthView, worthAhead, lookBack, lookFrom,
     priceKind, rentRule, comparable, onceMore, billIsNow, billRises, riseSeen, gapBills, billWasMore, renewals, renewAsk, setRenew, renewLater, renewed,

@@ -168,7 +168,7 @@ function countedAsk(line, read, clear) {
     const anyway = (text) => b('quiet', text, () => { line.asIs = note; el.look(); }), since = d && (d.seen || d.on); // what was paid before that day is in the balance already
     if (x.by === 'loan') return say(`The regular payments on ${called(d)} count by themselves, with your bills. Was this one of them?`, b('go', 'Yes, it’s counted', nothing), date >= since && b('alt', 'No, something extra', then(() => extraCard(d, amount))), anyway('Something else'));
     if (x.by === 'before') return say(`Your balance for ${called(d)} is from ${fullDay(since)}, so what you paid before that is in it already.`, b('go', 'Nothing to write', nothing), anyway('Write it anyway'));
-    if (x.by === 'card') return say('Paying a card isn’t new spending when you wrote down what you bought with it.', b('go', `I paid ${called(d)}`, then(() => extraCard(d, amount, 'written'))), anyway('Something else'));
+    if (x.by === 'card') return say(C.carried(d) ? `This comes off ${called(d)}. Next you can say whether it was the minimum.` : 'Paying a card isn’t new spending when you wrote down what you bought with it.', b('go', `I paid ${called(d)}`, then(() => extraCard(d, amount, C.carried(d) ? undefined : 'written'))), anyway('Something else'));
     if (x.by === 'debt') return say(`You owe ${called(d)} ${cashText(C.owed(d, App.today))}. Does this come off it?`, b('go', 'Yes, take it off', then(() => extraCard(d, amount))), anyway('Something else'));
     if (x.by === 'bill' && x.was) { const more = amount > x.was; return say(`${x.name} is in your bills at ${cashText(x.was)}, so that much counts by itself. This is ${cashText(C.r2(Math.abs(amount - x.was)))} ${more ? 'more' : 'less'}.`,
       b('go', `It’s ${cashText(amount)} from now on`, then(() => change((X) => C.billIsNow(X, x.id, amount, date, App.today), `${x.name}: ${cashText(amount)} a month.`))),
@@ -288,6 +288,11 @@ function nextPart(L, v) {
         h('div', { style: 'flex:1 1 140px' }, n), go_('Write one line', () => { const x = n.read(); if (x) change((X) => C.catchUp(X, x, App.today), 'Caught up.'); }), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.catchUp(X, 0, App.today), 'Starting fresh from today.') }, 'Start fresh'), tapsButton(L));
     }
     case 'yesterday': return box('Yesterday is blank', 'Do you remember what went out?', go_('Write it now', () => { App.draft = { ...blankDraft(), date: step.date }; App.refocus = true; draw(); }), alt('I spent nothing', () => quietDay(step.date)), tapsButton(L));
+    case 'least': {
+      const d = step.debt, x = step.last;
+      return box(`Did you pay ${called(d)}?`, [`The minimum of the ${shortDay(x.date)} statement is ${x.about ? 'about ' : ''}`, cash(x.open), `, due about ${shortDay(x.due)}.${d.auto ? ' It leaves your account by itself, so this is only to write it down.' : ''}`],
+        go_('I paid the minimum', () => extraCard(d)), alt('I paid another amount', () => extraCard(d, 0, undefined, null, true)), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.skipLeast(X, d.id, x.date), 'Not for this statement.') }, 'Don’t ask for this one'));
+    }
     case 'statement': {
       const x = step.card, n = moneyBox(x.owed, { 'aria-label': `What is on the ${x.name}` });
       return box(`What is on ${called(x)} now?`, `Its statement closes on ${shortDay(x.statement)}, and the balance on it is usually the one that gets reported. Look in your bank’s app.`,
