@@ -125,6 +125,13 @@ const closeCard = () => document.getElementById('card').close();
 // `novalidate`: each form says in its own words what is missing, instead of the browser's pop-up.
 const form = (submit, ...kids) => h('form', { novalidate: true, onsubmit: (e) => { e.preventDefault(); submit(); } }, kids);
 const tickLine = (input, text) => h('label', { class: 'tick' }, input, text);
+// What a line was paid with. Only there once a card is written down. A card has a limit; the bank is everything else.
+function paidWith(value, pick, label = 'Paid with', own = 'Bank or cash') {
+  const cards = App.state().debts.filter((d) => d.limit), row = cards.length > 0 && choices([[null, own], ...cards.map((d) => [d.id, d.name])], cards.some((d) => d.id === value) ? value : null, pick, label);
+  const el = row ? h('div', { class: 'stack', style: 'gap:6px' }, h('span', { class: 'sub small' }, label), row) : h('div', { hidden: true });
+  Object.defineProperty(el, 'card', { get: () => (row ? row.value : null) });
+  return el;
+}
 // A big row to tap: what happened, and in small what it does.
 const cardRow = (title, text, f, right) => h('li', null, h('button', { type: 'button', class: 'row', onclick: f }, h('span', null, h('b', null, title), h('br'), h('span', { class: 'sub small' }, text)), right));
 // A file field out of sight, for a button to click. While a file is being picked, the app doesn't lock.

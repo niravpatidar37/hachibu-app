@@ -56,13 +56,14 @@ function moneyInCard(gap) { // `gap`: money the bank showed already, `n` of it `
 }
 
 function returnCard() {
-  const open = C.openFriends(App.state()).filter((x) => x.way === 'back'), n = moneyBox(0), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Jacket, a deposit' });
+  const open = C.openFriends(App.state()).filter((x) => x.way === 'back'), n = moneyBox(0), note = h('input', { type: 'text', maxlength: 80, placeholder: 'Jacket, a deposit' }), card = paidWith(null, null, 'Where it went back to', 'Bank or cash');
   openCard('I got money back', [open.length > 0 && h('div', null, h('p', { class: 'sub' }, 'From friends for a shared bill? Then tap it here.'), friendRows(open)), form(() => {
     const a = n.read();
     if (a === null) return;
     closeCard();
-    change((L) => L.entries.push({ id: C.uid(), date: App.today, amount: -a, note: note.value.trim() || 'Money back', cat: C.guessCat(note.value, L) || 'shopping' }), `${cashText(a)} back in this month.`);
-  }, field('How much', n), field('What for', note), h('button', { class: 'go' }, 'Write it down'))]);
+    const id = C.uid();
+    change((L) => { L.entries.push({ id, date: App.today, amount: -a, note: note.value.trim() || 'Money back', cat: C.guessCat(note.value, L) || 'shopping' }); if (card.card) C.onCard(L, id, card.card, App.today); }, `${cashText(a)} back in this month.`);
+  }, field('How much', n), field('What for', note), card, h('button', { class: 'go' }, 'Write it down'))]);
 }
 
 // ---------- shared with friends ----------

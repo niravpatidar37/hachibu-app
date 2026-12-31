@@ -656,7 +656,7 @@
     const at = L.entries.findIndex((e) => e.id === line.id), e = { ...line, amount: mine };
     if (way === 'back') e.whole = line.amount;
     L.entries.splice(at < 0 ? L.entries.length : at, at < 0 ? 0 : 1, ...(mine > 0 ? [e] : []));
-    L.friends.push({ id: uid(), ref: line.id, way, who, note: line.note, cat: line.cat, date: line.date, amount: way === 'back' ? r2(line.amount - mine) : mine, paid: 0, done: null });
+    L.friends.push({ id: uid(), ref: line.id, way, who, note: line.note, cat: line.cat, date: line.date, ...(line.card && way === 'back' ? { card: line.card } : {}), amount: way === 'back' ? r2(line.amount - mine) : mine, paid: 0, done: null });
   }
   const openFriends = (L) => L.friends.filter((x) => !x.done).map((x) => ({ ...x, left: r2(x.amount - x.paid) }));
   // A line for the part that ends up different from what was agreed. More from friends lowers what it cost you.
@@ -752,7 +752,9 @@
     const key = date.slice(0, 7), here = closeOn(d, key) > date ? n - 1 : n;
     return closeOn(d, shiftPeriod(key, here).key);
   }
-  const said = (x) => ({ ...(x.least ? { least: true } : {}), ...(x.more ? { more: true } : {}) }); // the minimum, or something extra
+  const said = (x) => ({ ...(x.least ? { least: true } : {}), ...(x.more ? { more: true } : {}), ...(x.cover ? { cover: x.cover } : {}) }); // the minimum, or something extra. `cover`: see payExtra
+  // Something bought with the card, or less than nothing when a shop gave it back.
+  const buy = (x, left) => { const after = Math.max(0, left + cents(x.amount)); return { date: x.date, paid: 0, interest: 0, left: after / 100, extra: x.id, bought: (after - left) / 100 }; };
   const cardRate = (d) => Math.round(d.rate * 1000);
   function followCard(d, until, sent) {
     const lines = [];
@@ -760,8 +762,10 @@
     const grow = (date) => { if (date > last) { wait += Rules.interest(left, cardRate(d), daysBetween(last, date)); last = date; } };
     while (left || sent.length) {
       if (sent.length && sent[0].date <= next) {
-        const x = sent.shift(), after = Rules.leftAfter(left, cents(x.amount));
+        const x = sent.shift();
         grow(x.date);
+        if (x.buy) { lines.push(buy(x, left)); left = cents(lines.at(-1).left); continue; }
+        const after = Rules.leftAfter(left, cents(x.amount));
         lines.push({ date: x.date, paid: (left - after) / 100, interest: 0, left: after / 100, extra: x.id, ...said(x) });
         left = after;
         if (!left) wait = 0; // paid off as the bank shows it. A last bit of interest can still come, and the form says so
@@ -781,27 +785,39 @@
   function follow(d, until) {
     const lines = [], sent = d.extra.filter((x) => x.date <= until).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     if (carried(d)) return followCard(d, until, sent);
-    let left = cents(d.balance), last = d.on;
+    let left = cents(d.balance), last = d.on, held = d.held || 0, open = cents(d.open || 0); // `held` is interest up to the last purchase, in cents, that goes with the next payment.
+    // `open` was bought with this card and isn't paid yet
     const pay = (date, n, extra) => {
-      const cost = Rules.interest(left, rateOf(d), Math.max(0, daysBetween(last, date))), after = Rules.leftAfter(left + cost, n);
+      const cost = held + Rules.interest(left, rateOf(d), Math.max(0, daysBetween(last, date))), after = Rules.leftAfter(left + cost, n);
+      held = 0;
       lines.push({ date, paid: (left + cost - after) / 100, interest: cost / 100, left: after / 100, extra });
+      if (!extra && open) { const part = Math.min(open, left + cost - after); lines.at(-1).cover = part / 100; open -= part; } // it counted when it was bought
       left = after; last = date;
     };
-    const send = (before) => { while (left && sent.length && (!before || sent[0].date < before)) { const x = sent.shift(); pay(x.date, cents(x.amount), x.id); Object.assign(lines.at(-1), said(x)); } };
+    const send = (before) => { while (sent.length && (!before || sent[0].date < before)) {
+      const x = sent.shift();
+      if (x.buy) {
+        const line = buy(x, left);
+        held += Rules.interest(left, rateOf(d), Math.max(0, daysBetween(last, x.date)));
+        lines.push(line);
+        open = Math.max(0, open + cents(line.bought));
+        left = cents(line.left); if (x.date > last) last = x.date;
+      } else if (left) { pay(x.date, cents(x.amount), x.id); Object.assign(lines.at(-1), said(x)); open = Math.max(0, open - cents(x.cover || 0)); }
+    } };
     if (d.pay) for (const date of payDates(d.pay, d.from)) {
-      if (!left || date > until) break;
+      if ((!left && !sent.length) || date > until) break;
       send(date);
       if (left) pay(date, cents(d.pay.amount) + cents(d.plus), null);
     }
     send(null);
-    return { left: left / 100, last, lines };
+    return { left: left / 100, last, lines, held, open: open / 100 };
   }
   const owed = (d, today) => follow(d, today).left;
   // What it takes to be rid of it today: the balance and the interest since the last payment.
   function payoffToday(d, today) {
     const now = follow(d, today);
     if (carried(d)) return now.left;
-    return (cents(now.left) + Rules.interest(cents(now.left), rateOf(d), Math.max(0, daysBetween(now.last, today)))) / 100;
+    return (cents(now.left) + now.held + Rules.interest(cents(now.left), rateOf(d), Math.max(0, daysBetween(now.last, today)))) / 100;
   }
   // A card paid in full every month is not a debt. It only matters for the credit score.
   const openDebts = (L, today) => L.debts.filter((d) => !d.full && owed(d, today) > 0);
@@ -907,12 +923,12 @@
   // A month's payments. The ones before the loan was written down are taken as paid in full.
   function loanBill(d, p) {
     const regular = [...d.log, ...follow(d, p.end).lines].filter((x) => !x.extra).filter(within(p.start, p.end));
-    return r2(sum(regular, (x) => x.paid) + paidBefore(d, p).length * (d.pay ? d.pay.amount : 0));
+    return r2(sum(regular, (x) => x.paid - (x.cover || 0)) + paidBefore(d, p).length * (d.pay ? d.pay.amount : 0));
   }
   // What went out to loans in a stretch of days. Extras paid from the month are lines in the ledger already.
   function loanLines(L, from, to) {
     const written = new Set(L.entries.map((e) => e.id));
-    return L.debts.flatMap((d) => [...d.log, ...follow(d, to).lines].filter(within(from, to)).filter((x) => !x.posted && !written.has(x.extra)).map((x) => ({ ...x, debt: d.id, name: d.name })));
+    return L.debts.flatMap((d) => [...d.log, ...follow(d, to).lines].filter(within(from, to)).filter((x) => !x.posted && x.bought === undefined && !written.has(x.extra)).map((x) => ({ ...x, debt: d.id, name: d.name })));
   }
   // What payments come to in a month, on average. Counted in cents, so that half a cent goes up.
   const aMonth = (pays) => Math.round(pays.reduce((t, [n, every]) => t + cents(n) * PER_YEAR[every], 0) / 12) / 100;
@@ -922,6 +938,8 @@
   function settle(d, today) {
     const now = follow(d, today);
     d.log.push(...now.lines);
+    if (d.limit) d.held = now.held || 0;
+    if (d.limit) d.open = now.open !== undefined ? now.open : r2(now.lines.reduce((n, x) => Math.max(0, n + (x.bought || 0) - (x.cover || 0)), d.open || 0));
     Object.assign(d, { balance: now.left, from: today, extra: [] }, now.lines.length ? { on: now.last, runs: now.last, wait: now.wait || 0 } : {});
   }
   // `bill` is the one in the list of bills that was this loan's payment, so it isn't counted twice.
@@ -961,7 +979,7 @@
     if ((full !== undefined && !!full !== !!d.full) || (limit && !d.limit)) Object.assign(d, { on: d.pay ? d.on : today, runs: null, wait: 0 }); // it starts or stops being a card with interest today
     if (d.done && d.limit && balance > 0) Object.assign(d, { pay: null, plus: 0 }); // a card in use again: the old payment ended with the old debt
     // A balance you copy from the lender counts from today, and replaces whatever was worked out here.
-    if (balance !== undefined && balance !== d.balance) { Object.assign(d, { balance, on: today, start: Math.max(d.start, balance), runs: null, wait: 0 }); for (const x of d.log) x.fixed = true; }
+    if (balance !== undefined && balance !== d.balance) { Object.assign(d, { balance, on: today, start: Math.max(d.start, balance), runs: null, wait: 0, held: 0 }); for (const x of d.log) x.fixed = true; }
     else if (balance !== undefined && pay && !d.pay) d.on = today; // no payments until now, so what you confirm is what you owe today
     if (balance !== undefined) d.seen = today;
     for (const [k, v] of Object.entries({ name, rate, pay, plus, limit, statement, full, auto, car, least })) if (v !== undefined) d[k] = v;
@@ -979,16 +997,41 @@
   }
   // Something extra, from this month's money or out of savings. Never more than what is owed. On a card
   // it may also cover what is already written down as spent ('written'), so it is not counted twice.
+  // What was bought with the card and written down has counted as spending, so a payment covers that first (`cover`):
+  // it leaves the bank, and not the month. Only the rest of it is this month's money.
   // `as` says what it was: the 'least' a card asks for, or something 'extra'. Next to a fixed payment it is always extra,
   // and without one it is a normal payment unless you say otherwise.
   function payExtra(L, id, n, from, today, as) {
     const d = L.debts.find((x) => x.id === id), paid = Math.min(n, payoffToday(d, today)), ref = uid(), least = as === true || as === 'least', more = as === 'extra' || (!least && !!d.pay), note = paidNote(d, least, more);
     if (!(paid > 0)) return 0;
-    d.extra.push({ id: ref, date: today, amount: paid, ...said({ least, more }) });
+    const cover = from === 'savings' ? 0 : Math.min(paid, boughtOpen(L, id, today)), rest = r2(paid - cover);
+    d.extra.push({ id: ref, date: today, amount: paid, ...said({ least, more, cover }) });
     if (from === 'savings') L.savings.push({ id: uid(), date: today, amount: paid, kind: 'out', note, ref });
-    else if (from !== 'written') L.entries.push({ id: ref, date: today, amount: paid, cat: 'debt', note, debt: id });
+    else if (from !== 'written' && rest > 0) L.entries.push({ id: ref, date: today, amount: rest, ...(cover ? { whole: paid } : {}), cat: 'debt', note, debt: id });
     return paid;
   }
+  // What was bought with a card, by its lines, and not paid yet.
+  function boughtOpen(L, id, today) {
+    const d = L.debts.find((x) => x.id === id), lines = new Set(L.entries.map((e) => e.id));
+    const all = [...L.entries.filter((e) => e.card === id).map((e) => e.whole || e.amount), ...L.friends.filter((x) => x.card === id && !lines.has(x.ref)).map((x) => x.amount)];
+    return r2(Math.max(0, sum(all, (n) => n) - sum([...d.log, ...follow(d, today).lines], (x) => x.cover || 0)));
+  }
+  // Says which card a line was paid with, or none (null). What was bought before the day of the card's balance is in that
+  // balance already, so it only gets its name. Called again after a line has changed.
+  function onCard(L, ref, id, today) {
+    const e = L.entries.find((x) => x.id === ref), f = L.friends.find((x) => x.ref === ref), line = e || f;
+    if (!line || (f && f.way === 'out')) return;
+    const amount = e ? e.whole || e.amount : f.amount, was = line.card || null, had = L.debts.flatMap((d) => [...d.extra, ...d.log]).find((x) => (x.buy ? x.id : x.extra) === ref);
+    for (const x of [e, f]) if (x) { if (id) x.card = id; else delete x.card; }
+    if (was === (id || null) && had && (had.fixed || (had.date === line.date && r2(had.buy ? had.amount : had.bought) === amount))) return; // a balance you typed since then has it
+    unsend(L, ref);
+    const d = id && L.debts.find((x) => x.id === id);
+    if (!d || line.date < (d.seen || d.on)) return;
+    if (d.done) { settle(d, today); Object.assign(d, { done: null, pay: null, plus: 0, on: today, runs: null, wait: 0 }); } // in use again: the old payment ended with the old debt
+    d.extra.push({ id: ref, date: line.date, amount, buy: true });
+  }
+  // The card the last line was paid with. Most people pay with the same one, so the next line starts there.
+  const lastCard = (L) => { const e = L.entries.findLast((x) => x.cat !== 'debt' && x.cat !== 'forgotten' && !x.src && !x.noCash && x.amount > 0); return e && e.card && L.debts.some((d) => d.id === e.card && d.limit) ? e.card : null; };
   const paidNote = (d, least, more) => `${more ? 'Extra' : least ? 'Minimum payment' : 'Payment'} on ${d.name}`;
   // A payment that was written as the one and was the other.
   function markExtra(L, ref, more) {
@@ -1016,7 +1059,8 @@
     for (const d of L.debts) {
       const old = d.log.find((x) => x.extra === ref);
       if (old) d.log = d.log.filter((x) => x !== old);
-      if (old && !old.fixed) d.balance = r2(d.balance + old.paid - old.interest); // a balance from the lender stays as it is
+      if (old && d.open !== undefined) d.open = r2(Math.max(0, d.open - (old.bought || 0) + (old.cover || 0)));
+      if (old && !old.fixed) d.balance = r2(Math.max(0, old.bought !== undefined ? d.balance - old.bought : d.balance + old.paid - old.interest)); // a balance from the lender stays as it is
       d.extra = d.extra.filter((x) => x.id !== ref);
       if (d.done && owed(d, d.done) > 0) d.done = null;
     }
@@ -1026,7 +1070,7 @@
   function balanceOn(d, date) {
     if (date >= d.on) return follow(d, date).left;
     const line = d.log.filter((x) => x.date <= date).at(-1), first = d.log[0];
-    return line ? line.left : first ? r2(first.left + first.paid - first.interest) : d.balance;
+    return line ? line.left : first ? r2(first.left + first.paid - first.interest - (first.bought || 0)) : d.balance;
   }
   // Every payment still to come, to the last one, the ones that join from another loan included. Empty when
   // there is no end at this pace.
@@ -1453,7 +1497,7 @@
     if (!words.length) return null;
     const friend = openFriends(L).find((x) => x.way === 'out' && x.date <= date && x.left === paid && (SENT.test(n) || holds(words, bare(x.who)))), back = friend ? { by: 'friend', id: friend.id, name: friend.who } : null;
     if (!page) return back;
-    const found = (by, x) => (by === 'loan' && !last && !page.bills.some((b) => b.id === 'd:' + x.id) ? null : { by: (by === 'card' || by === 'debt') && date < (x.seen || x.on) ? 'before' : by, id: x.id, name: x.name, ...(by === 'bill' && Math.abs(paid - x.amount) >= 0.5 ? { was: x.amount } : {}) });
+    const found = (by, x) => (by === 'loan' && !x.limit && !last && !page.bills.some((b) => b.id === 'd:' + x.id) ? null : { by: (by === 'card' || by === 'debt') && date < (x.seen || x.on) ? 'before' : by, id: x.id, name: x.name, ...(by === 'bill' && Math.abs(paid - x.amount) >= 0.5 ? { was: x.amount } : {}) });
     const open = L.debts.filter((d) => d.limit || owed(d, date) > 0), kind = (d) => (d.pay && owed(d, date) > 0 ? 'loan' : d.limit ? 'card' : 'debt');
     const named = open.find((d) => holds(words, bare(d.name)) && (PAID.test(n) || holds(bare(d.name), words)));
     if (named) return found(kind(named), named);
@@ -1509,13 +1553,14 @@
     const out = [], lines = new Set(L.entries.map((e) => e.id)), shared = new Map(L.friends.map((x) => [x.ref, x]));
     const between = (date, after, by) => (date > a.date || (date === a.date && after)) && (date < b.date || (date === b.date && by));
     const typed = (x) => between(x.date, !a.has.includes(x.id), !b.has || b.has.includes(x.id)), itself = (key, date, on = date) => inIt(b, key, date, on) && !inIt(a, key, date, on);
+    const byCard = (y) => !!y.card && a.cards[y.card] === undefined; // it left the card, and the bank only when that is paid
     const add = (date, kind, name, n, bill) => { if (n) out.push({ date, kind, name, amount: r2(n), ...(bill ? { bill } : {}) }); };
     for (const e of L.entries) {
       const x = shared.get(e.id);
-      if (typed(e) && e.src !== 'savings' && !e.noCash && !(x && x.way === 'out') && !(e.debt && a.cards[e.debt] !== undefined)) add(e.date, 'line', e.note || catOf(e.cat).name, -(e.whole || e.amount));
+      if (typed(e) && e.src !== 'savings' && !e.noCash && !byCard(e) && !(x && x.way === 'out') && !(e.debt && a.cards[e.debt] !== undefined)) add(e.date, 'line', e.note || catOf(e.cat).name, -(e.whole || e.amount));
     }
     for (const x of L.friends) {
-      if (x.way === 'back' && !lines.has(x.ref) && typed({ id: x.ref, date: x.date })) add(x.date, 'line', x.note || 'For friends', -x.amount); // all of it was for them
+      if (x.way === 'back' && !lines.has(x.ref) && !byCard(x) && typed({ id: x.ref, date: x.date })) add(x.date, 'line', x.note || 'For friends', -x.amount); // all of it was for them
       for (const y of x.log || []) if (typed(y)) add(y.date, 'friend', x.who || 'A friend', x.way === 'back' ? y.amount : -y.amount);
     }
     for (const x of L.extraIn) if (typed(x)) add(x.date, 'in', x.note || 'Money in', x.amount);
@@ -1528,6 +1573,7 @@
       for (const d of L.debts) if (a.cards[d.id] === undefined && m.bills.some((x) => x.id === 'd:' + d.id)) for (const date of paidBefore(d, p)) if (itself(d.id, date)) add(date, 'loan', d.name, -d.pay.amount);
     }
     for (const x of loanLines(L, addDays(a.date, -CLOSED_AT_MOST), b.date)) if (!x.extra && a.cards[x.debt] === undefined && itself(x.debt, x.date)) add(x.date, 'loan', x.name, -x.paid);
+    for (const x of loanLines(L, a.date, b.date)) if (x.extra && x.cover && a.cards[x.debt] === undefined && typed({ id: x.extra, date: x.date })) add(x.date, 'line', `Payment on ${x.name}`, -x.cover);
     return out.sort((x, y) => byDate(x, y) || (y.kind === 'pay') - (x.kind === 'pay')); // on payday the pay comes first
   }
 
@@ -1559,7 +1605,7 @@
     if (!b) return null;
     let left = b.amount;
     const lost = closedIn(L, b.date, today), moves = lost ? [] : bankMoves(L, b, { date: today }).map((x) => ({ ...x, left: (left = r2(left + x.amount)) }));
-    const paid = a ? sum(loanLines(L, a.date, b.date).filter((x) => x.extra && a.cards[x.debt] === undefined && !L.savings.some((s) => s.ref === x.extra)), (x) => x.paid) : 0;
+    const paid = a ? sum(loanLines(L, a.date, b.date).filter((x) => x.extra && a.cards[x.debt] === undefined && !L.savings.some((s) => s.ref === x.extra)), (x) => r2(x.paid - (x.cover || 0))) : 0;
     const off = bankOff(L, a, b), up = b.up || 0, over = off * up < 0 ? Math.sign(up) * Math.min(Math.abs(off), Math.abs(up)) : 0;
     return { said: b.amount, on: b.date, cards: sum(Object.values(b.cards), (n) => n), moves, now: lost ? null : left, off, paid, over, ok: !!b.ok };
   }
@@ -1569,7 +1615,7 @@
     const up = saved === undefined ? 0 : readSavings(L, saved);
     while (L.bank.length && L.bank.at(-1).date >= today) L.bank.pop(); // typed again on the same day: the last one counts
     const known = L.bank.length ? L.bank.at(-1).has.filter((id) => id.includes('@') && id.split('@')[1] >= today) : []; // an early pay that was in the balance before is in this one too
-    const has = [...L.entries, ...L.savings, ...L.extraIn, ...L.friends.flatMap((x) => [{ id: x.ref, date: x.date }, ...(x.log || [])])].filter((x) => x.date === today).map((x) => x.id);
+    const has = [...L.entries, ...L.savings, ...L.extraIn, ...L.friends.flatMap((x) => [{ id: x.ref, date: x.date }, ...(x.log || [])]), ...L.debts.flatMap((d) => [...d.extra, ...d.log.filter((x) => x.cover).map((x) => ({ id: x.extra, date: x.date }))])].filter((x) => x.date === today).map((x) => x.id);
     L.bank.push({ date: today, amount: n, cards: Object.fromEntries(L.debts.filter((d) => d.limit && d.full).map((d) => [d.id, owed(d, today)])), has: [...has, ...early, ...known], wait, up });
     const b = bankNow(L, today);
     if (b.over && r2(b.off + up) === 0) wentOver(L, today);
@@ -2152,11 +2198,12 @@
       }),
     };
   }
-  function takeTaps(L, { list, take, last }) {
+  function takeTaps(L, { list, take, last, card = null }, today) {
     const taken = new Set(take.map((x) => x.id));
     for (const x of take) {
       const e = { id: uid(), date: x.date, amount: x.amount, note: x.shop, cat: x.cat, ...(x.cat === 'car' ? { car: x.car } : {}), tap: x.id }, b = L.bank.find((y) => y.date === x.date);
       L.entries.push(e);
+      if (card) onCard(L, e.id, card, today);
       if (b && b.at && x.clock && x.clock <= b.at) b.has.push(e.id); // paid before the balance was typed that day, so it was in it
     }
     for (const x of list) if (x.twin && !taken.has(x.id)) L.entries.find((e) => e.id === x.twin.id).tap = x.id; // that line is this payment, so it isn't taken for the next one
@@ -2232,7 +2279,7 @@
     stampPayday, duePaydays, nextPayday, addSaving, savings, niceStep, kaizenIdeas, chooseKaizen, kaizenStatus,
     wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
     changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, moveOver, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
-    owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, markExtra, finishDebt, passOn, investMoney,
+    owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, markExtra, boughtOpen, onCard, lastCard, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, carried, leastOf, cardLines, cardDue, cardPace, skipLeast, billLines, cardBalance, skipStatement, creditView,
     readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, sameCover, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     CAR_LOSS, thingNow, addThing, changeThing, dropThing, noteDay, worthView, worthAhead, lookBack, lookFrom,

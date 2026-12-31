@@ -212,14 +212,15 @@ function extraForm(d, { alone = false, amount = 0, from = d.limit && d.full ? 'w
   const where = choices([card && ['written', 'For things already written here'], ['month', 'From this month'], ['savings', 'From savings']].filter(Boolean), from, () => show(), 'Where it comes from');
   const which = due && choices([least > 0 && ['least', `The minimum, ${cashText(least)}`], ['own', least > 0 ? 'Another amount' : 'A payment'], ['extra', 'Something extra'], ['all', `All of it, ${cashText(all)}`]].filter(Boolean), kind, (x) => { kind = x; n.input.value = x === 'own' || x === 'extra' ? '' : C.money(x === 'all' ? all : least).digits; if (x === 'own' || x === 'extra') n.input.focus(); show(); }, 'What you paid');
   const hint = h('p', { class: 'sub small' });
+  const open = C.boughtOpen(L, d.id, App.today); // bought with it and written down, so it counted already
   const show = () => {
     hint.hidden = kind !== 'least' && kind !== 'extra';
     hint.textContent = kind === 'extra' ? (d.pay ? `Your regular ${cashText(d.pay.amount)} counts by itself. This is on top of it.` : 'On top of your payment for this month.') : 'Does your statement name another minimum? Then write that amount.';
     const a = Math.min(C.parseAmount(n.input.value) || 0, all), saves = a && d.pay ? interestSpared(d, a) : 0, short = where.value === 'savings' && a > 0 && have - a < living;
-    put(out, { savings: `You have ${cashText(have)} in savings. `, month: `${cashText(Math.max(0, v.left))} left this month. ${card ? 'This is for older debt on the card. What you wrote down here when you bought it is counted already. ' : ''}`, written: 'Your month stays as it is: you wrote those down when you bought them. ' }[where.value],
+    put(out, { savings: `You have ${cashText(have)} in savings. `, month: `${cashText(Math.max(0, v.left))} left this month. ${!card ? '' : open > 0 && a > 0 ? `${cashText(Math.min(a, open))} of this is for what you bought with it and wrote down, so it doesn’t count again. ` : 'This is for older debt on the card. '}`, written: 'Your month stays as it is: you wrote those down when you bought them. ' }[where.value],
       a > 0 && a === all && 'That clears it. ', a > 0 && a === all && due && due.wait >= 0.01 && `The next statement can still bring about ${cashText(due.wait)} of interest from the days before. `,
       due && a > 0 && a < all && `Still on it after that: ${cashText(C.r2(all - a))}. `, kind === 'own' && a > 0 && a < least && a < all && h('span', { class: 'mark' }, `That is ${cashText(C.r2(least - a))} less than the minimum. `), due && kind !== 'extra' && a > 0 && a < all && d.rate > 0 && paceText(d, kind === 'least' ? 0 : a), a < all && saves > 0 && `Sent today, it keeps ${cashText(saves)} of interest with you. `, a < all && a > 0 && card && `That leaves ${usedAfter(d, a)}% of the limit in use. `, short && h('span', { class: 'mark' }, `That leaves less than a month of living (${cashText(round(living))}) in savings. Keep at least that.`),
-      where.value === 'month' && a > Math.max(0, v.left) && h('span', { class: 'mark' }, `That is ${cashText(C.r2(a - Math.max(0, v.left)))} more than the month has left.`));
+      where.value === 'month' && a - open > Math.max(0, v.left) && h('span', { class: 'mark' }, `That is ${cashText(C.r2(a - open - Math.max(0, v.left)))} more than the month has left.`));
   };
   show();
   return form(() => {

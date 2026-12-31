@@ -9,7 +9,7 @@ function bankPart(L) {
     savings, h('div', { class: 'line', style: 'margin-top:14px' }, tap('go', old ? 'Type my balance' : 'Add my balance', () => bankCard())));
   const on = b.on === App.today ? 'today' : `on ${shortDay(b.on)}`, card = L.debts.filter((d) => L.bank.at(-1).cards[d.id] > 0).map(called), pay = C.duePaydays(L, App.today)[0], ask = pay && pay.move > 0 && paydayAsk(L, pay);
   return partAt('bank', 'In the bank', h('span', { class: 'figure' }, cash(b.now)),
-    h('p', { class: 'sub' }, b.moves.length ? `You typed ${cashText(b.said)} ${on}. Pay, bills and what you wrote since then are in it.` : `Typed ${on}. Pay goes in on payday and bills come off on their days, by themselves. What you write comes off right away.`, C.daysBetween(b.on, App.today) > 21 && ' That is a while ago, so have a look at the bank again.'),
+    h('p', { class: 'sub' }, b.moves.length ? `You typed ${cashText(b.said)} ${on}. Pay, bills and what you wrote since then are in it.` : `Typed ${on}. Pay goes in on payday and bills come off on their days, by themselves. What you write comes off right away${L.debts.some((d) => d.limit) ? ', unless you paid it with a card' : ''}.`, C.daysBetween(b.on, App.today) > 21 && ' That is a while ago, so have a look at the bank again.'),
     ask && h('div', { class: 'inset stack', style: 'margin:14px 0' }, h('p', null, h('b', null, ask.title), '. ', ask.text), h('div', { class: 'line' }, ask.buttons)),
     gapPart(b),
     b.cards > 0 && h('p', null, cash(b.cards), ` of it goes to ${card.join(' and ') || 'a card'}, for what you bought with it.`),
