@@ -4,7 +4,7 @@
 
 function otherCard() {
   const L = App.state();
-  const item = cardRow;
+  const item = cardRow, loan = C.openDebts(L, App.today).filter((d) => !C.carried(d)).sort((a, b) => b.rate - a.rate)[0];
   openCard('What happened?', h('ul', { class: 'rows' },
     item('Money came in', 'Tax refund, benefit, bonus, gift, side work', () => moneyInCard()),
     item('I paid with Apple Pay', 'Your iPhone writes every tap down, and here you bring them in', tapsCard),
@@ -12,7 +12,8 @@ function otherCard() {
     item('I got money back', 'A return, a refund', returnCard),
     item('I moved money to or from savings', 'From one of your accounts to the other', overCard),
     item('I cancelled a subscription', 'Or a bill changed or ended', () => { closeCard(); go('ledger', 'bills'); }),
-    C.openDebts(L, App.today).length > 0 && item('I sent something extra to a loan', 'On top of the regular payment', () => extraCard(C.firstDebt(L, App.today))),
+    L.debts.filter((d) => C.carried(d) && C.owed(d, App.today) > 0).map((d) => item(`I paid ${called(d)}`, 'The minimum, another amount, or something extra', () => extraCard(d))),
+    loan && item('I sent something extra to a loan', 'On top of the regular payment', () => extraCard(loan)),
     item('Something for the car', 'Gas, an oil change, brakes, tires, a repair', () => carCard()),
     item('An emergency', 'Pay it from savings, so the month survives', emergencyCard),
     L.lean ? item('I’m earning again', 'Bring back paydays and the plan', leanCard) : item('I lost income, or I’m on leave', 'Layoff, parental leave, illness, studies', leanCard),
@@ -50,7 +51,7 @@ function moneyInCard(gap) { // `gap`: money the bank showed already, `n` of it `
     closeCard();
     change((L) => { const id = C.moneyIn(L, { kind, amount: a, aside: b }, gap ? gap.on : App.today); if (gap) C.inBalance(L, id); }, b === a ? `${cashText(b)} set aside.` : `${cashText(b)} set aside, ${cashText(a - b)} added to this month.`);
     const on = b > 0 && C.sendOn(App.state(), b, App.today);
-    if (on) extraCard(on.debt, on.amount, 'savings', `It is in your savings now. At ${on.debt.rate}% interest, it does more on ${called(on.debt)}.`);
+    if (on) extraCard(on.debt, on.amount, 'savings', `It is in your savings now. At ${on.debt.rate}% interest, it does more on ${called(on.debt)}.`, 'extra');
   }, choices(KINDS, kind, (v) => { kind = v; fill(); }, 'What it was'), field('How much', n), asideField, h('button', { class: 'go' }, 'Write it down')));
 }
 

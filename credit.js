@@ -99,7 +99,7 @@ function statementPart(d) {
 // What was paid and what interest came on top, each with the balance after it.
 function linesPanel(d) {
   const list = C.cardLines(d, App.today).slice(-24).reverse();
-  return list.length > 0 && panel('card-lines', 'Payments and interest so far', h('ul', { class: 'rows' }, list.map((x) => h('li', null, h('span', null, h('span', { class: 'hand' }, x.posted ? 'Interest' : x.least ? 'Minimum payment' : 'Payment'), h('span', { class: 'tag' }, shortDay(x.date))),
+  return list.length > 0 && panel('card-lines', 'Payments and interest so far', h('ul', { class: 'rows' }, list.map((x) => h('li', null, h('span', null, h('span', { class: 'hand' }, x.posted ? 'Interest' : x.more || (x.extra && d.pay) ? 'Something extra' : x.least ? 'Minimum payment' : 'Payment'), h('span', { class: 'tag' }, shortDay(x.date))),
     h('span', { style: 'flex:none;text-align:end' }, x.posted ? ['+', cash(x.interest)] : cash(-x.paid), h('span', { class: 'sub small', style: 'display:block' }, `= ${cashText(x.left)}`))))));
 }
 const balanceForm = (d, box, label) => form(() => { const n = box.read(true); if (n === null) return; closeCard(); change((L) => C.cardBalance(L, d.id, n, App.today), `${d.name}: ${cashText(n)}.`); }, field(label, box), h('button', { class: 'alt' }, 'Write it down'));

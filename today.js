@@ -211,7 +211,7 @@ function echoLine(L) {
 }
 
 function entryRow(e) {
-  const kind = e.cat === 'car' ? C.carOf(App.state(), e.car).name : C.catOf(e.cat).name, from = e.src === 'savings' ? 'from savings' : e.src === 'jar' ? 'from its jar' : e.amount < 0 ? 'money back' : e.cat === 'car' && e.note && e.note !== kind ? `car, ${kind.toLowerCase()}` : e.cat === 'car' ? 'car' : kind;
+  const kind = e.cat === 'car' ? C.carOf(App.state(), e.car).name : C.catOf(e.cat).name, from = e.debt ? (/^Extra/.test(e.note) ? 'extra' : /^Minimum/.test(e.note) ? 'minimum' : 'regular payment') : e.src === 'savings' ? 'from savings' : e.src === 'jar' ? 'from its jar' : e.amount < 0 ? 'money back' : e.cat === 'car' && e.note && e.note !== kind ? `car, ${kind.toLowerCase()}` : e.cat === 'car' ? 'car' : kind;
   return h('li', null, h('button', { type: 'button', class: 'row', onclick: () => editEntry(e) }, h('span', null, h('span', { class: 'hand' }, e.note || kind), h('span', { class: 'tag' }, from)), cash(e.amount)));
 }
 function linesPart(L) {
@@ -222,7 +222,7 @@ function linesPart(L) {
 
 function editEntry(e) {
   const L = App.state(), x = L.friends.find((y) => y.ref === e.id), remove = h('button', { type: 'button', class: 'alt', onclick: () => { closeCard(); change((X) => C.removeEntry(X, e.id), 'Line removed.'); } }, 'Remove this line');
-  if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), L.debts.some((d) => d.id === e.debt) ? '. Removing it puts it back on the loan.' : '.'), remove]);
+  if (e.debt) return openCard(e.note, [h('p', null, cash(e.amount), ' sent ', day(e.date), L.debts.some((d) => d.id === e.debt) ? '. Removing it puts it back on what you owe.' : '.'), h('div', { class: 'line' }, asExtra(e.id), remove)]);
   if (e.src) return openCard(e.note || 'A line', [h('p', null, cash(e.amount), e.src === 'savings' ? ' paid from savings ' : ' paid from its jar ', day(e.date), '. Removing it puts the money back.'), remove]);
   if (L.savings.some((y) => y.ref === e.id)) return openCard(e.note, [h('p', null, cash(e.amount), ' moved to savings ', day(e.date), '. Removing it puts it back in the month.'), remove]);
   const amount = moneyBox(Math.abs(e.amount), { 'aria-label': 'Amount', oninput: () => { split.look(); amountField.lastChild.textContent = ''; } }), amountField = field(x ? 'Your own part' : 'Amount', amount, ' ');
@@ -291,7 +291,7 @@ function nextPart(L, v) {
     case 'least': {
       const d = step.debt, x = step.last;
       return box(`Did you pay ${called(d)}?`, [`The minimum of the ${shortDay(x.date)} statement is ${x.about ? 'about ' : ''}`, cash(x.open), `, due about ${shortDay(x.due)}.${d.auto ? ' It leaves your account by itself, so this is only to write it down.' : ''}`],
-        go_('I paid the minimum', () => extraCard(d)), alt('I paid another amount', () => extraCard(d, 0, undefined, null, true)), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.skipLeast(X, d.id, x.date), 'Not for this statement.') }, 'Don’t ask for this one'));
+        go_('I paid the minimum', () => extraCard(d)), alt('I paid another amount', () => extraCard(d, 0, undefined, null, 'own')), h('button', { type: 'button', class: 'quiet', onclick: () => change((X) => C.skipLeast(X, d.id, x.date), 'Not for this statement.') }, 'Don’t ask for this one'));
     }
     case 'statement': {
       const x = step.card, n = moneyBox(x.owed, { 'aria-label': `What is on the ${x.name}` });

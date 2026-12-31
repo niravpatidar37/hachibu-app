@@ -143,7 +143,7 @@
     { id: 'family', name: 'Family', kind: 'need' },
     { id: 'learning', name: 'Learning', kind: 'need' },
     { id: 'unexpected', name: 'Unexpected', kind: 'need' },
-    { id: 'debt', name: 'Extra on a debt', kind: 'need' },
+    { id: 'debt', name: 'Paid on debts', kind: 'need' },
     { id: 'delivery', name: 'Food delivery', kind: 'want' },
     { id: 'eatout', name: 'Eating out', kind: 'want' },
     { id: 'shopping', name: 'Shopping', kind: 'want' },
@@ -180,7 +180,7 @@
     const s = L.settings;
     const m = L.months[p.key] || (L.months[p.key] = { opened: null, kaizen: null, stamps: {} });
     const from = L.started && L.started > p.start ? L.started : p.start;
-    for (const d of L.debts) tidy(d, today);
+    for (const d of L.debts) { nameOld(L, d); tidy(d, today); }
     for (const b of L.bills) if (b.next && b.next.from <= p.key) startAmount(L, b, b.next); // a new amount that was waiting for its month
     if (s.pay.next && s.pay.next.from <= today) startRaise(L, today);
     if (s.pay.was && s.pay.was.from < shiftPeriod(p.key, -1).start) delete s.pay.was; // last month's pays can still be stamped
@@ -724,7 +724,14 @@
   const LONGEST = 40; // years to look ahead before saying a loan never ends at this pace
   const PER_YEAR = { week: 52, '2weeks': 26, twice: 24, month: 12 };
   const rateOf = (d) => (d.pay ? Math.round(d.rate * 1000) : 0);
-  const blankDebt = (today, balance) => ({ on: today, from: today, since: today, start: balance, pay: null, plus: 0, extra: [], log: [], done: null, wait: 0, runs: null, least: null });
+  const blankDebt = (today, balance) => ({ on: today, from: today, since: today, start: balance, pay: null, plus: 0, extra: [], log: [], done: null, wait: 0, runs: null, least: null, named: true });
+  // A payment on a card was called an extra in older versions. It is a payment, unless the card has a fixed one besides.
+  function nameOld(L, d) {
+    if (d.named) return;
+    const ids = new Set([...(d.extra || []).map((x) => x.id), ...(d.log || []).map((x) => x.extra)]);
+    if (!d.pay) for (const x of [...L.entries, ...L.savings]) if (ids.has(x.ref || x.id) && /^Extra on /.test(x.note)) x.note = x.note.replace(/^Extra on /, 'Payment on ');
+    d.named = true;
+  }
   const tidy = (d, today) => { for (const [k, v] of Object.entries(blankDebt(today, d.balance))) if (d[k] === undefined) d[k] = v; };
   // `pay.date` is the next payment as it was typed, so nothing goes out between `after` and that day.
   function* payDates(pay, after) {
@@ -745,6 +752,7 @@
     const key = date.slice(0, 7), here = closeOn(d, key) > date ? n - 1 : n;
     return closeOn(d, shiftPeriod(key, here).key);
   }
+  const said = (x) => ({ ...(x.least ? { least: true } : {}), ...(x.more ? { more: true } : {}) }); // the minimum, or something extra
   const cardRate = (d) => Math.round(d.rate * 1000);
   function followCard(d, until, sent) {
     const lines = [];
@@ -754,7 +762,7 @@
       if (sent.length && sent[0].date <= next) {
         const x = sent.shift(), after = Rules.leftAfter(left, cents(x.amount));
         grow(x.date);
-        lines.push({ date: x.date, paid: (left - after) / 100, interest: 0, left: after / 100, extra: x.id, ...(x.least ? { least: true } : {}) });
+        lines.push({ date: x.date, paid: (left - after) / 100, interest: 0, left: after / 100, extra: x.id, ...said(x) });
         left = after;
         if (!left) wait = 0; // paid off as the bank shows it. A last bit of interest can still come, and the form says so
       } else if (next <= until) {
@@ -779,7 +787,7 @@
       lines.push({ date, paid: (left + cost - after) / 100, interest: cost / 100, left: after / 100, extra });
       left = after; last = date;
     };
-    const send = (before) => { while (left && sent.length && (!before || sent[0].date < before)) { const x = sent.shift(); pay(x.date, cents(x.amount), x.id); } };
+    const send = (before) => { while (left && sent.length && (!before || sent[0].date < before)) { const x = sent.shift(); pay(x.date, cents(x.amount), x.id); Object.assign(lines.at(-1), said(x)); } };
     if (d.pay) for (const date of payDates(d.pay, d.from)) {
       if (!left || date > until) break;
       send(date);
@@ -971,14 +979,24 @@
   }
   // Something extra, from this month's money or out of savings. Never more than what is owed. On a card
   // it may also cover what is already written down as spent ('written'), so it is not counted twice.
-  // `least` says it was the minimum of a card.
-  function payExtra(L, id, n, from, today, least) {
-    const d = L.debts.find((x) => x.id === id), paid = Math.min(n, payoffToday(d, today)), ref = uid(), note = !d.limit ? `Extra on ${d.name}` : least ? `Minimum payment on ${d.name}` : `Payment on ${d.name}`;
+  // `as` says what it was: the 'least' a card asks for, or something 'extra'. Next to a fixed payment it is always extra,
+  // and without one it is a normal payment unless you say otherwise.
+  function payExtra(L, id, n, from, today, as) {
+    const d = L.debts.find((x) => x.id === id), paid = Math.min(n, payoffToday(d, today)), ref = uid(), least = as === true || as === 'least', more = as === 'extra' || (!least && !!d.pay), note = paidNote(d, least, more);
     if (!(paid > 0)) return 0;
-    d.extra.push({ id: ref, date: today, amount: paid, ...(least ? { least: true } : {}) });
+    d.extra.push({ id: ref, date: today, amount: paid, ...said({ least, more }) });
     if (from === 'savings') L.savings.push({ id: uid(), date: today, amount: paid, kind: 'out', note, ref });
     else if (from !== 'written') L.entries.push({ id: ref, date: today, amount: paid, cat: 'debt', note, debt: id });
     return paid;
+  }
+  const paidNote = (d, least, more) => `${more ? 'Extra' : least ? 'Minimum payment' : 'Payment'} on ${d.name}`;
+  // A payment that was written as the one and was the other.
+  function markExtra(L, ref, more) {
+    for (const d of L.debts) for (const x of [...d.extra.filter((y) => y.id === ref), ...d.log.filter((y) => y.extra === ref)]) {
+      delete x.least; delete x.more;
+      if (more) x.more = true;
+      for (const y of [...L.entries, ...L.savings]) if ((y.ref || y.id) === ref) y.note = paidNote(d, false, more);
+    }
   }
   // Paid off. The payment can go on, now to savings: a usual month sets that much more aside.
   function finishDebt(L, id, keep, today) {
@@ -2214,7 +2232,7 @@
     stampPayday, duePaydays, nextPayday, addSaving, savings, niceStep, kaizenIdeas, chooseKaizen, kaizenStatus,
     wantAdvice, daysOfMoney, addWant, closeWant, notSpent, dueWants,
     changeBill, endBill, bringBack, jar, yearlyShare, addYearly, changeYearly, dropYearly, payYearly, moneyIn, moveAside, moveOver, readSavings, fromSavings, evenPart, share, openFriends, squareUp, letGo, reshare, removeEntry, startLean, endLean, runway, blankDays, catchUp,
-    owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, finishDebt, passOn, investMoney,
+    owed, payoffToday, openDebts, firstDebt, dearer, debtCost, DEAR, sendOn, forecast, together, extraView, betterThere, nextLoanPayment, loanLines, loanMonthly, balanceOn, schedule, byYear, paidSoFar, debtsView, debtPath, plusToEndBy, addDebt, dropDebt, changeDebt, sameMoney, moveExtra, payExtra, markExtra, finishDebt, passOn, investMoney,
     UNDER, INSURED, BANDS, scoreFits, scoreBand, noteScore, reportChecked, carried, leastOf, cardLines, cardDue, cardPace, skipLeast, billLines, cardBalance, skipStatement, creditView,
     readTaps, newTaps, takeTaps, CAR, carKind, isCar, hasCar, covers, carAsk, justOnce, forCar, sameCover, carBillName, lineToBill, yearlyCar, carKinds, carOf, carMonth, carTotals, carView, counted, bankNow, bankAhead, spare, bankToday, readBank, wentOver, inBalance, writeGap, oldCarLines, moveToCar, parseKm, parseLitres, litresFit, odometer, noteKm, kmClash, kmFits, addMonths, setEvery, serviceDone, addService, serviceBook, serviceOff, serviceLater, fuel, HOME, minDown, insurance, mortgagePayment, stressRate, homeCosts, homeReach, homeSavings, homeMonthly, newHomeRebate, freedom, livingFor, ageOn, goals, seasonNotes,
     CAR_LOSS, thingNow, addThing, changeThing, dropThing, noteDay, worthView, worthAhead, lookBack, lookFrom,
